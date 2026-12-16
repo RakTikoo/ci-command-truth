@@ -88,6 +88,7 @@ KNOWN_EXTERNAL_MODULES = {
     "mkdocs", "django", "flask", "gunicorn", "uvicorn", "celery",
     "ansible", "twine", "keyring", "pkg_resources", "ensurepip",
     "pipenv", "conda", "torch", "transformers", "jupyter", "notebook",
+    "PyInstaller",
     "ipykernel", "langchain", "openai", "yt_dlp", "youtube_dl",
 }
 
@@ -1796,8 +1797,8 @@ class Checker:
     # -- dynamic creation tracking -----------------------------------------
     def detect_creations(self, seg_text, base):
         """Record files this segment visibly creates (>, >>, cp, mv,
-        touch, curl -o, wget -O, git clone). mkdir alone does not
-        create files and is deliberately not tracked."""
+        touch, curl -o, wget -O, git clone, pyinstaller). mkdir alone
+        does not create files and is deliberately not tracked."""
         toks = tokenize_raw(seg_text)
         if not toks:
             return
@@ -1862,6 +1863,75 @@ class Checker:
                     self._register_created_file(base, t.split("=", 1)[1])
                 elif re.match(r"^-O\S", t):
                     self._register_created_file(base, t[2:])
+            return
+        head_name = head.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if head_name.endswith(".exe"):
+            head_name = head_name[:-4]
+        pyinstaller_args = None
+        if head_name == "pyinstaller":
+            pyinstaller_args = toks[1:]
+        elif head in PY_NAMES and len(toks) >= 3 and toks[1] == "-m" \
+                and toks[2].lower() == "pyinstaller":
+            pyinstaller_args = toks[3:]
+        if pyinstaller_args is not None:
+            # PyInstaller writes its executable under --distpath
+            # (default dist/): dist/<name>[.exe] with --onefile, or
+            # dist/<name>/<name>[.exe] in the default one-dir layout.
+            # The name is --name, else the script's stem. A .spec
+            # file carries its own name inside, so without --name
+            # nothing is registered rather than guessed.
+            value_flags = {"--name", "-n", "--distpath", "--workpath",
+                           "--specpath", "--icon", "-i", "--add-data",
+                           "--add-binary", "--hidden-import",
+                           "--collect-all", "--collect-submodules",
+                           "--collect-data", "--collect-binaries",
+                           "--exclude-module", "--runtime-hook",
+                           "--version-file", "--manifest", "--key",
+                           "--cipher", "--paths", "-p", "--upx-dir",
+                           "--splash", "--additional-hooks-dir",
+                           "--log-level"}
+            name = distpath = None
+            onefile = False
+            operands = []
+            i = 0
+            while i < len(pyinstaller_args):
+                t = pyinstaller_args[i]
+                if t in ("--onefile", "-F"):
+                    onefile = True
+                elif t in ("--onedir", "-D"):
+                    onefile = False
+                elif t in ("--name", "-n") and i + 1 < len(pyinstaller_args):
+                    name = pyinstaller_args[i + 1]
+                    i += 1
+                elif t.startswith("--name="):
+                    name = t.split("=", 1)[1]
+                elif t == "--distpath" and i + 1 < len(pyinstaller_args):
+                    distpath = pyinstaller_args[i + 1]
+                    i += 1
+                elif t.startswith("--distpath="):
+                    distpath = t.split("=", 1)[1]
+                elif t in value_flags:
+                    i += 1  # skip this flag's value too
+                elif t.startswith("-"):
+                    pass
+                else:
+                    operands.append(t)
+                i += 1
+            if name is None and operands:
+                script = operands[0].replace("\\", "/") \
+                    .rsplit("/", 1)[-1]
+                if script.lower().endswith(".py"):
+                    name = script[:-3]
+            if name:
+                dist = (distpath or "dist").replace("\\", "/")
+                if onefile:
+                    self._register_created_file(
+                        base, f"{dist}/{name}")
+                    if not name.lower().endswith(".exe"):
+                        self._register_created_file(
+                            base, f"{dist}/{name}.exe")
+                else:
+                    self._register_created_dir(base, f"{dist}/{name}")
             return
         if head == "git" and len(toks) >= 2 and toks[1] == "clone":
             value_flags = {"--depth", "-b", "--branch", "--template",

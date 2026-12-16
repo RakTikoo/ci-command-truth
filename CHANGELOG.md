@@ -2,6 +2,16 @@
 
 Brief, factual entries for the shipped versions, newest first.
 
+## Unreleased
+
+- **PyInstaller build outputs** — creation tracking now understands
+  `pyinstaller` / `python -m PyInstaller` builds: the executable a
+  build writes under `--distpath` (default `dist/`, `--name` or the
+  script's stem, one-file and one-dir layouts) is no longer flagged
+  as missing when a later step runs it. Running a name the build did
+  not produce is still flagged. New fixtures: `clean-pyinstaller`,
+  `missing-pyinstaller-output` (36 clean, 12 planted-missing).
+
 ## v0.4.1 — 2026-11-19
 
 - **GitHub Marketplace:** the Action's `action.yml` description is

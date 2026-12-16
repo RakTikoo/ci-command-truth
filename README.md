@@ -73,7 +73,8 @@ contents, and strips trailing `#` comments (quote-aware). Windows
 backslash paths (`.\scripts\run.sh`, `python tools\check.py`) are
 normalised before checking. Files a workflow visibly creates earlier
 in the same run (`> gen.sh`, `cp`, `touch`, `curl -o`, `git clone`,
-a second `actions/checkout` with `path:`) are not flagged when later
+a PyInstaller build's `dist/` output, a second `actions/checkout`
+with `path:`) are not flagged when later
 steps use them, and `./node_modules/.bin/*` counts as an installed
 artifact.
 
@@ -273,8 +274,8 @@ $ python3 run_tests.py     # 83 tests, zero dependencies
 $ python3 spotcheck_fp.py  # 16 false-positive headline cases, fresh sandboxes
 ```
 
-Fixture corpus in `fixtures/`: 35 clean repos must produce zero
-findings, 11 repos exactly one planted missing reference each, 8
+Fixture corpus in `fixtures/`: 36 clean repos must produce zero
+findings, 12 repos exactly one planted missing reference each, 8
 edge-case repos (no-run, uses-only, empty, malformed, CRLF, nested
 workflow subdirectory, empty workflows dir, malformed package.json),
 and 1 downgrade repo (warning-severity findings, exit 0). A further

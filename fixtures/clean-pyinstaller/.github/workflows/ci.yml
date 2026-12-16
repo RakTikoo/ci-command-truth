@@ -1,0 +1,13 @@
+name: test
+on: push
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - run: bash scripts/real.sh
+      - run: pyinstaller --onefile --name mytool launcher.py
+      - run: .\dist\mytool.exe --help
+      - run: python -m PyInstaller app.py
+      - run: ./dist/app/app --help
+      - run: pyinstaller --distpath out --name=other tool.py
+      - run: ./out/other/other --help

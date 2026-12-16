@@ -40,7 +40,9 @@ CLEAN = ["clean-npm", "clean-make", "clean-just", "clean-scripts",
          # v0.3: Taskfile fixture
          "clean-taskfile",
          # cargo resolver: the fixture pack that waited for the code
-         "clean-cargo-single", "clean-cargo-workspace"]
+         "clean-cargo-single", "clean-cargo-workspace",
+         # pyinstaller build-output creation tracking
+         "clean-pyinstaller"]
 MISSING = {  # fixture -> expected finding kind
     "missing-npm-script": "missing-npm-script",
     "missing-make-target": "missing-make-target",
@@ -56,6 +58,8 @@ MISSING = {  # fixture -> expected finding kind
     "missing-taskfile": "missing-taskfile",
     # cargo resolver: planted missing binary target
     "missing-cargo-bin": "missing-cargo-bin",
+    # pyinstaller built a different name than the one later run
+    "missing-pyinstaller-output": "missing-script-file",
 }
 
 

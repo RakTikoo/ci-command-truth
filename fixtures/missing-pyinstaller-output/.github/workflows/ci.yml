@@ -1,0 +1,8 @@
+name: test
+on: push
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - run: pyinstaller --onefile --name mytool launcher.py
+      - run: .\dist\othertool.exe --help
