@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why did CI fail on a command that doesn't exist? — CI Command Truth by RakTikoo</title>
+<meta name="description" content="A workflow that runs npm run test:unit when package.json only defines test:units fails after a push, a runner, and a log dive. CI Command Truth checks every run: command against the repo statically, in milliseconds, before CI finds out.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CI Command Truth by RakTikoo",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "sameAs": "https://github.com/RakTikoo/ci-command-truth"
+}
+</script>
+</head>
+<body>
+
+<h1>Why did CI fail on a command that doesn't exist?</h1>
+
+<p><strong>A workflow that says <code>npm run test:unit</code> when
+<code>package.json</code> has no <code>test:unit</code> script,
+<code>make deploy</code> when the Makefile has no <code>deploy</code>
+target, or <code>./scripts/release.sh</code> when that file was
+renamed fails only <em>after</em> you push, wait for a runner, and
+read the log.</strong> The reference was already wrong the moment it
+was typed — nothing needed to run to know it.</p>
+
+<p><a href="https://github.com/RakTikoo/ci-command-truth">CI
+Command Truth</a> checks those references statically, in
+milliseconds, with zero dependencies: every <code>run:</code>
+command in your GitHub workflows, resolved against the repo it will
+run in — before CI finds out it doesn't exist.</p>
+
+<h2>What it resolves</h2>
+
+<table>
+  <tr><th>Workflow says</th><th>Checked against</th></tr>
+  <tr><td><code>npm run X</code>, <code>pnpm</code>, <code>yarn</code>, <code>bun</code> equivalents</td><td><code>scripts</code> in <code>package.json</code> (repo root, or the step's <code>working-directory</code>; workspace members when identifiable)</td></tr>
+  <tr><td><code>make X</code></td><td>Targets in the Makefile, following <code>include</code> files; pattern rules and on-disk files count as present</td></tr>
+  <tr><td><code>just X</code></td><td>Recipes in the justfile, including parameterised, <code>@quiet</code> and aliased recipes</td></tr>
+  <tr><td><code>task X</code></td><td>Tasks in the Taskfile, following <code>includes:</code> namespaces; aliases count, <code>internal:</code> tasks do not</td></tr>
+  <tr><td><code>./scripts/x.sh</code>, <code>bash x.sh</code>, <code>python x.py</code>, <code>node x.js</code></td><td>The file existing on disk</td></tr>
+  <tr><td><code>python -m pkg.mod</code></td><td>The full dotted path, when the package is repo-local — every submodule must resolve, and a package target must contain <code>__main__.py</code></td></tr>
+  <tr><td><code>pip install -r req.txt</code></td><td>The file existing on disk</td></tr>
+</table>
+
+<p>It unwraps runner prefixes (<code>uv run</code>, <code>poetry
+run</code>, <code>bundle exec</code>), follows a leading
+<code>cd</code> inside a run block, splits <code>&amp;&amp;</code> /
+<code>||</code> / <code>;</code> / <code>|</code> chains and checks
+each segment, and never flags a file the workflow itself visibly
+creates earlier in the same run. When a close match exists, the
+finding carries a did-you-mean suggestion — advisory only; it never
+changes a verdict.</p>
+
+<h2>What it deliberately does not flag</h2>
+
+<p>False positives are the bug this tool refuses to have:</p>
+
+<ul>
+  <li>Shell builtins (<code>echo</code>, <code>cd</code>, <code>export</code>, …) and external/system tools (<code>docker</code>, <code>curl</code>, <code>git</code>, …) — a bare command with no repo-local resolution target is never checked.</li>
+  <li>Any segment containing a <code>${{ }}</code> expression or an unresolvable <code>$VAR</code> — counted as <em>skipped</em>, with a reason, never guessed at.</li>
+  <li>Steps with an expression <code>working-directory:</code>, literal <code>if: false</code> steps, and non-shell <code>shell:</code> bodies (<code>python</code>, <code>pwsh</code>, …) — skipped with a reason.</li>
+  <li>Segments whose failure is tolerated (<code>||</code>, <code>continue-on-error: true</code>) are warnings, never findings, and never affect the exit code.</li>
+</ul>
+
+<h2>Install</h2>
+
+<p>One file, Python standard library only:</p>
+
+<pre><code>pip install git+https://github.com/RakTikoo/ci-command-truth
+ci-command-truth .</code></pre>
+
+<p>Or download <code>ci_command_truth.py</code> and run it with
+<code>python3</code> — no install step. In CI, the GitHub Action
+needs neither:</p>
+
+<pre><code>- uses: RakTikoo/ci-command-truth@v0.4.1</code></pre>
+
+<h2>Exit codes</h2>
+
+<table>
+  <tr><th>Exit code</th><th>Meaning</th></tr>
+  <tr><td>0</td><td>Everything checked resolved.</td></tr>
+  <tr><td>1</td><td>Something missing — a script, target, recipe, task, file or module a workflow references does not exist.</td></tr>
+  <tr><td>2</td><td>Usage/parse error — including any workflow file that could not be scanned (empty, tab-indented, oversized), which is always listed explicitly. Nothing ever passes silently.</td></tr>
+</table>
+
+<h2>Guides</h2>
+
+<ul>
+  <li><a href="check-github-workflow-commands-exist.html">How to check that your GitHub workflow commands exist</a> — the checker run on the classic one-letter typo, and on the fixed workflow, with the real output.</li>
+  <li><a href="numbers.html">Measured results</a> — the test suite, the false-positive spotcheck, and the fixture corpus.</li>
+</ul>
+
+<h2>What this is not</h2>
+
+<ul>
+  <li><strong>No <code>uses:</code> action validation</strong> — that is actionlint's job, and it does it well (the repository says so itself).</li>
+  <li><strong>GitHub Actions only.</strong> No GitLab CI, Jenkins or other CI systems in v1; no <code>${{ }}</code> expression evaluation and no matrix expansion.</li>
+  <li><strong>The YAML parser is a small custom one, honestly.</strong> PyYAML is not in the standard library and this tool ships zero dependencies, so workflow extraction uses an indentation-based parser written for the project. It handles block scalars, anchors, per-job defaults and the other documented shapes — but not flow style or multi-document files. A file that mentions <code>run:</code> but yields no extractable steps is reported as unscanned (exit 2), never silently passed.</li>
+  <li><strong>Static parsing only, ever.</strong> The tool never executes a scanned repository's code, scripts, or workflow commands.</li>
+</ul>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/ci-command-truth">CI Command Truth by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>

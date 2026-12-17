@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Measured results — CI Command Truth by RakTikoo</title>
+<meta name="description" content="CI Command Truth's own numbers, verified from the repository on 2026-12-17: 83 tests passing, a 16-case false-positive spotcheck clean or skipped-with-reason, and a 61-repo fixture corpus of clean, planted-missing and edge-case workflows.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>Measured results</h1>
+
+<p>These are CI Command Truth's own numbers, taken from the
+<a href="https://github.com/RakTikoo/ci-command-truth">repository</a>
+and re-verified by running its test suites on 2026-12-17 (CI
+Command Truth 0.4.1). For a checker, the number that matters most
+is the false-positive behaviour — a tool that cries wolf on valid
+workflows gets uninstalled — so that is measured separately and
+first-class.</p>
+
+<h2>The test suite</h2>
+
+<pre><code>$ python3 run_tests.py
+Ran 83 tests — OK</code></pre>
+
+<h2>The false-positive spotcheck</h2>
+
+<pre><code>$ python3 spotcheck_fp.py
+16/16 spotcheck cases clean or skipped-with-reason</code></pre>
+
+<p>The spotcheck builds 16 headline cases in fresh sandboxes —
+chains and env prefixes, heredocs, expressions, files a workflow
+creates itself, per-job defaults, Taskfile aliases and namespaces,
+cargo invocations, and more — and requires each to come back with
+zero error findings, or skipped with a stated reason where static
+resolution is honestly impossible.</p>
+
+<h2>The fixture corpus</h2>
+
+<p>The <code>fixtures/</code> directory holds 61 small repos whose
+expected outcomes the suite enforces: clean repos that must
+produce zero findings (npm, pnpm/yarn/bun, make, just, Taskfile,
+Python tooling, chains, folded scalars, matrix steps, created
+files, backslash paths, and more), planted-missing repos that must
+produce exactly the one missing reference that was planted,
+edge-case repos (no-<code>run</code>, uses-only, empty, malformed,
+CRLF, nested workflow subdirectory, malformed
+<code>package.json</code>), and a downgrade repo whose findings
+must be warning-severity with exit 0. Alongside them sit cargo and
+Go fixture repos with documented expectations in their
+<code>EXPECTED.md</code> files; they join the registered corpus
+when a resolver for their tool lands, since cargo and Go segments
+are currently skipped as external tools — stated here rather than
+counted as coverage.</p>
+
+<p>The worked example on the
+<a href="check-github-workflow-commands-exist.html">how-to
+page</a> was also re-run for this page: the
+<code>test:unit</code> / <code>test:units</code> typo produces
+exactly one finding with the did-you-mean suggestion (exit 1), and
+the fixed workflow produces none (exit 0).</p>
+
+<h2>What is not measured</h2>
+
+<ul>
+  <li><strong>No recall figure on real-world workflows is claimed.</strong> There is no labelled corpus of real repositories with known phantom commands; the fixtures are the project's own and pin the documented behaviour.</li>
+  <li><strong>The YAML subset is a limit, not a statistic.</strong> Flow-style and multi-document workflow files are outside the custom parser's grammar; such a file is reported unscanned (exit 2), so the failure mode is noise, not silence — but no percentage of real-world workflows covered is stated.</li>
+  <li><strong><code>uses:</code> actions are out of scope by design</strong> (actionlint's job), so no number here says anything about action references.</li>
+</ul>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/ci-command-truth">CI Command Truth by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
