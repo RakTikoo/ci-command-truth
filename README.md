@@ -120,7 +120,7 @@ Or install the wheel straight from this repo's release assets (no package
 registry involved):
 
 ```sh
-pip install https://github.com/RakTikoo/ci-command-truth/releases/download/v0.4.1/ci_command_truth-0.4.1-py3-none-any.whl
+pip install https://github.com/RakTikoo/ci-command-truth/releases/download/v0.4.2/ci_command_truth-0.4.2-py3-none-any.whl
 ```
 
 The same command via pipx or uv:
@@ -200,7 +200,7 @@ class is there if you need step-by-step control.
 
 ```yaml
       - uses: actions/checkout@v4
-      - uses: RakTikoo/ci-command-truth@v0.4.1
+      - uses: RakTikoo/ci-command-truth@v0.4.2
 ```
 
 The Action runs the checker with `--github-annotations` on (its

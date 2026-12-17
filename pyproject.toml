@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ci-command-truth"
-version = "0.4.1"
+version = "0.4.2"
 description = "Prove every run: command in your GitHub workflows actually exists — npm/pnpm/yarn scripts, make/just/task targets, script files, python -m modules. Single file, stdlib only."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -24,6 +24,7 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/RakTikoo/ci-command-truth"
 Repository = "https://github.com/RakTikoo/ci-command-truth"
+Issues = "https://github.com/RakTikoo/ci-command-truth/issues"
 
 [project.scripts]
 ci-command-truth = "ci_command_truth:main"
