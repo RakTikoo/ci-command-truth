@@ -1,5 +1,7 @@
 # CI Command Truth — prove every run: command in your GitHub workflows exists
 
+<p align="center"><img src="docs/icon.png" width="120" alt="CI Command Truth icon"></p>
+
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/RakTikoo/ci-command-truth)
 
 [![Tests](https://github.com/RakTikoo/ci-command-truth/actions/workflows/tests.yml/badge.svg)](https://github.com/RakTikoo/ci-command-truth/actions/workflows/tests.yml)
