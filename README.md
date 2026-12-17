@@ -130,6 +130,13 @@ pipx install git+https://github.com/RakTikoo/ci-command-truth
 uv tool install git+https://github.com/RakTikoo/ci-command-truth
 ```
 
+With Nix (this repo is a flake):
+
+```sh
+nix run github:RakTikoo/ci-command-truth
+nix profile install github:RakTikoo/ci-command-truth
+```
+
 Or just download `ci_command_truth.py` from this repo and run it
 with `python3` — no install step. In CI, the GitHub Action below
 needs neither.
