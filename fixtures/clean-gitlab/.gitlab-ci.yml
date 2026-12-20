@@ -1,0 +1,43 @@
+stages:
+  - test
+  - deploy
+
+variables:
+  GIT_DEPTH: "10"
+
+before_script:
+  - make setup
+
+default:
+  after_script:
+    - echo "job finished"
+
+.unit-template:
+  script:
+    - npm run test
+    - npm run build
+
+test-job:
+  extends: .unit-template
+  stage: test
+
+block-job:
+  stage: test
+  script: |
+    make test
+    echo $CI_COMMIT_SHA
+
+single-string-job:
+  stage: test
+  script: npm run lint
+
+flaky-job:
+  stage: test
+  allow_failure: true
+  script:
+    - make test
+
+deploy-job:
+  stage: deploy
+  script:
+    - ./scripts/deploy.sh

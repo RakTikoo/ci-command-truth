@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""CI Command Truth — prove every `run:` command in GitHub workflows exists.
+"""CI Command Truth — prove every CI command in your workflows exists.
 
 STATIC ONLY: this tool never executes anything from the scanned repository.
-It reads workflow text, package.json, Makefiles, justfiles, Taskfiles and
-checks that referenced files exist on disk. Python standard library only.
+It reads GitHub workflow and GitLab CI text, package.json, Makefiles,
+justfiles, Taskfiles and checks that referenced files exist on disk.
+Python standard library only.
 
 Guiding principle: when static resolution is genuinely uncertain, the
 segment is SKIPPED with a named reason (and counted as skipped) rather
@@ -27,7 +28,7 @@ import shlex
 import sys
 import urllib.parse
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 MAX_FILE_BYTES = 1_000_000          # cap for any single file we read
 
@@ -556,6 +557,688 @@ def extract_steps(text):
                     "(unsupported YAML form, e.g. flow style)")
                 break
     return steps, errors, workflow_default
+
+
+# --------------------------------------------------------------------------
+# GitLab CI extraction (.gitlab-ci.yml / .gitlab-ci.yaml)
+#
+# A second indentation-based extractor for GitLab CI configuration. It
+# produces the same Step / RunEntry objects as the GitHub extractor, so
+# every resolver, skip rule and severity rule downstream is shared —
+# only pipeline extraction is GitLab-shaped:
+#
+# * jobs are top-level mapping keys (anything that is not a reserved
+#   keyword); hidden jobs (leading '.') are templates, checked like
+#   any job — they run whenever another job extends them;
+# * a job's commands are its before_script + script (+ after_script),
+#   each a string, a block scalar, or a list of strings; a job-level
+#   value falls back to the `default:` block, then to the global
+#   before_script / after_script, as GitLab applies them;
+# * YAML anchors on script lists, `<<:` merge keys that name a job
+#   anchor, and `!reference [job, script]` tags are resolved;
+#   `include: local:` files are loaded and their jobs merged. A job
+#   redefined in the including file replaces the included one whole:
+#   GitLab's deep merge could resurrect pieces of the included job,
+#   and checking combinations that may never run is exactly the false
+#   positive this tool refuses — whole-job replacement can only ever
+#   check less, never invent;
+# * remote / project / template includes cannot be read offline: jobs
+#   that live only there are simply not checked. A `!reference` or
+#   merge key that cannot be satisfied anywhere and cannot be
+#   explained by an unread include is an error (GitLab itself rejects
+#   such a pipeline), reported as unscanned — never silently passed;
+# * jobs run in the project root (GitLab has no per-job
+#   working-directory) and in isolated environments, so creation
+#   tracking and install detection reset per job (begin_workflow is
+#   called per job); `after_script` failures never fail a job in
+#   GitLab, so its findings are warnings — the same downgrade as
+#   continue-on-error — and `allow_failure: true` downgrades the
+#   whole job the same way.
+# --------------------------------------------------------------------------
+_GITLAB_RESERVED = {"image", "services", "before_script", "after_script",
+                    "variables", "cache", "default", "stages", "include",
+                    "workflow", "spec"}
+_GITLAB_SCRIPT_KEYS = ("before_script", "script", "after_script")
+
+
+def _gl_indent(raw):
+    return len(raw) - len(raw.lstrip(" "))
+
+
+def _gl_collect_block(lines, i, parent_indent, hdr):
+    """Collect a block scalar body starting at lines[i].
+
+    Returns (entry_lines, next_i) with the same folding rules as the
+    GitHub extractor: literal blocks keep their lines, folded blocks
+    join wrapped lines with spaces (a blank line ends a logical line).
+    """
+    style, digit = hdr
+    content_indent = parent_indent + digit if digit else None
+    buffer = []
+    while i < len(lines):
+        ln, raw = lines[i]
+        if raw.strip() == "":
+            buffer.append((ln, ""))
+            i += 1
+            continue
+        ind = _gl_indent(raw)
+        if content_indent is None:
+            if ind > parent_indent:
+                content_indent = ind
+            else:
+                break
+        if ind >= content_indent:
+            buffer.append((ln, raw[content_indent:].rstrip()))
+            i += 1
+            continue
+        break
+    while buffer and buffer[-1][1] == "":
+        buffer.pop()
+    if style == ">":
+        logical, cur, cur_ln = [], None, None
+        for ln, t in buffer:
+            if t.strip() == "":
+                if cur is not None:
+                    logical.append((cur_ln, cur))
+                    cur = None
+                continue
+            if cur is None:
+                cur, cur_ln = t.strip(), ln
+            else:
+                cur += " " + t.strip()
+        if cur is not None:
+            logical.append((cur_ln, cur))
+        return logical, i
+    return buffer, i
+
+
+def _gl_parse_script_value(lines, i, key_indent, value, key_lineno, parsed):
+    """Parse one script / before_script / after_script value.
+
+    lines[i:] are the container's lines after the key line. Returns
+    (entries, next_i, anchor) where entries are RunEntry objects or
+    ("ref", job, key, lineno) tuples for !reference items (resolved
+    later, once every job in the pipeline is known).
+    """
+    errors = parsed["errors"]
+    anchor = None
+    v = value.strip()
+    am = re.match(r"^&([^\s]+)(?:\s+(.*))?$", v)
+    if am:
+        anchor = am.group(1)
+        v = (am.group(2) or "").strip()
+    if v.startswith("*"):
+        parts = v[1:].split()
+        name = parts[0] if parts else ""
+        target = parsed["anchors"].get(name)
+        if target is None or target[0] != "entries":
+            errors.append(
+                f"line {key_lineno}: script alias *{name} does not name "
+                f"a known script anchor")
+            return [], i, anchor
+        return list(target[1]), i, anchor
+    if v[:1] in ("[", "{"):
+        errors.append(
+            f"line {key_lineno}: flow-style script value is not supported")
+        return [], i, anchor
+    if v[:1] in ("|", ">"):
+        hdr = _parse_block_header(v)
+        if hdr is None:
+            errors.append(
+                f"line {key_lineno}: unsupported block scalar header {v!r}")
+            return [], i, anchor
+        entry_lines, i = _gl_collect_block(lines, i, key_indent, hdr)
+        entry = RunEntry(key_lineno)
+        entry.lines = entry_lines
+        return [entry], i, anchor
+    if v:
+        # Inline scalar (plain or quoted); plain scalars may continue
+        # on deeper-indented lines and fold with spaces.
+        text = _unquote(v) if v[:1] in "\"'" else v
+        j = i
+        while j < len(lines):
+            ln, raw = lines[j]
+            s = raw.strip()
+            if s == "" or s.startswith("#"):
+                j += 1
+                continue
+            if _gl_indent(raw) > key_indent:
+                text += " " + s
+                j += 1
+                continue
+            break
+        entry = RunEntry(key_lineno)
+        entry.lines = [(key_lineno, text)]
+        return [entry], j, anchor
+    # Empty value: a block sequence (possibly indentless), a plain
+    # scalar starting on the next line, or nothing.
+    j = i
+    while j < len(lines) and (lines[j][1].strip() == ""
+                              or lines[j][1].strip().startswith("#")):
+        j += 1
+    if j >= len(lines):
+        return [], j, anchor
+    ln0, raw0 = lines[j]
+    ind0 = _gl_indent(raw0)
+    s0 = raw0.strip()
+    if (s0.startswith("- ") or s0 == "-") and ind0 >= key_indent:
+        entries = []
+        dash_indent = ind0
+        while j < len(lines):
+            ln, raw = lines[j]
+            s = raw.strip()
+            if s == "" or s.startswith("#"):
+                j += 1
+                continue
+            ind = _gl_indent(raw)
+            if ind == dash_indent and (s.startswith("- ") or s == "-"):
+                content = s[1:].strip() if s.startswith("- ") else ""
+                item_entries, j, item_anchor = _gl_parse_list_item(
+                    lines, j + 1, dash_indent, content, ln, parsed)
+                entries.extend(item_entries)
+                if item_anchor:
+                    parsed["anchors"][item_anchor] = ("entries",
+                                                      item_entries)
+                continue
+            if ind < dash_indent:
+                break
+            if ind <= key_indent and _KEY_RE.match(s):
+                break
+            j += 1                      # line the item parser left; skip
+        return entries, j, anchor
+    if ind0 > key_indent:
+        # Plain scalar starting on the following line.
+        text = s0
+        j += 1
+        while j < len(lines):
+            ln, raw = lines[j]
+            s = raw.strip()
+            if s == "" or s.startswith("#"):
+                j += 1
+                continue
+            if _gl_indent(raw) > key_indent:
+                text += " " + s
+                j += 1
+                continue
+            break
+        entry = RunEntry(key_lineno)
+        entry.lines = [(ln0, text)]
+        return [entry], j, anchor
+    return [], i, anchor
+
+
+def _gl_parse_list_item(lines, j, dash_indent, content, item_lineno, parsed):
+    """Parse one script list item. lines[j:] follows the item line.
+
+    Returns (entries, next_j, anchor)."""
+    errors = parsed["errors"]
+    anchor = None
+    c = content
+    am = re.match(r"^&([^\s]+)(?:\s+(.*))?$", c)
+    if am:
+        anchor = am.group(1)
+        c = (am.group(2) or "").strip()
+    if c.startswith("!reference"):
+        m = re.match(r"^!reference\s*\[\s*([^,\]]+?)\s*,\s*([^\]]+?)\s*\]",
+                     c)
+        if not m:
+            errors.append(
+                f"line {item_lineno}: unsupported !reference form {c!r}")
+            return [], j, anchor
+        return [("ref", m.group(1), m.group(2), item_lineno)], j, anchor
+    if c[:1] in ("|", ">"):
+        hdr = _parse_block_header(c)
+        if hdr is None:
+            errors.append(
+                f"line {item_lineno}: unsupported block scalar header {c!r}")
+            return [], j, anchor
+        entry_lines, j = _gl_collect_block(lines, j, dash_indent, hdr)
+        entry = RunEntry(item_lineno)
+        entry.lines = entry_lines
+        return [entry], j, anchor
+    if c == "":
+        # An empty item followed by deeper content is a nested form
+        # this parser does not read; consume it and report the file
+        # rather than guessing.
+        k = j
+        while k < len(lines) and lines[k][1].strip() == "":
+            k += 1
+        if k < len(lines) and _gl_indent(lines[k][1]) > dash_indent:
+            errors.append(
+                f"line {item_lineno}: unsupported nested script item")
+            while k < len(lines) and (lines[k][1].strip() == ""
+                                      or _gl_indent(lines[k][1])
+                                      > dash_indent):
+                k += 1
+            return [], k, anchor
+        return [], j, anchor
+    # Plain or quoted scalar; plain scalars fold over deeper lines.
+    text = _unquote(c) if c[:1] in "\"'" else c
+    while j < len(lines):
+        ln, raw = lines[j]
+        s = raw.strip()
+        if s == "" or s.startswith("#"):
+            j += 1
+            continue
+        if _gl_indent(raw) > dash_indent:
+            text += " " + s
+            j += 1
+            continue
+        break
+    entry = RunEntry(item_lineno)
+    entry.lines = [(item_lineno, text)]
+    return [entry], j, anchor
+
+
+def _gl_parse_allow_failure(lines, i, key_indent, value):
+    """Return (allow_failure, next_i). The mapping form
+    (allow_failure: exit_codes: [...]) downgrades only when a missing
+    command's exit code (127) is among the tolerated codes."""
+    v = _unquote(_strip_value_prefixes(value)).strip().lower()
+    v = v.split(" #", 1)[0].strip()
+    if v in ("true", "yes", "on"):
+        return True, i
+    if v:
+        return False, i
+    codes = set()
+    j = i
+    while j < len(lines):
+        ln, raw = lines[j]
+        s = raw.strip()
+        if s == "" or s.startswith("#"):
+            j += 1
+            continue
+        if _gl_indent(raw) <= key_indent:
+            break
+        m = re.match(r"^exit_codes\s*:\s*(.*)$", s)
+        if m:
+            for num in re.findall(r"\d+", m.group(1)):
+                codes.add(int(num))
+        elif s.startswith("- ") and s[2:].strip().isdigit():
+            codes.add(int(s[2:].strip()))
+        j += 1
+    return (127 in codes), j
+
+
+def _gitlab_parse_job(name, body, parsed):
+    """Parse one job (or the `default:` block, which has job shape)."""
+    job = {"name": name, "entries": {}, "allow_failure": False,
+           "merge": []}
+    key_indent = None
+    for ln, raw in body:
+        s = raw.strip()
+        if s and not s.startswith("#") \
+                and (_KEY_RE.match(s) or s.startswith("<<")):
+            ind = _gl_indent(raw)
+            if key_indent is None or ind < key_indent:
+                key_indent = ind
+    if key_indent is None:
+        return job
+    i = 0
+    while i < len(body):
+        ln, raw = body[i]
+        s = raw.strip()
+        if not s or s.startswith("#") or _gl_indent(raw) != key_indent:
+            i += 1
+            continue
+        if s.startswith("<<"):
+            job["merge"].extend(re.findall(r"\*([^\s,\[\]]+)", s))
+            i += 1
+            continue
+        km = _KEY_RE.match(s)
+        if not km:
+            i += 1
+            continue
+        key = km.group(1).strip("\"'")
+        value = km.group(2)
+        if key in _GITLAB_SCRIPT_KEYS:
+            entries, i, anch = _gl_parse_script_value(
+                body, i + 1, key_indent, value, ln, parsed)
+            job["entries"][key] = entries
+            if anch:
+                parsed["anchors"][anch] = ("entries", entries)
+            continue
+        if key == "allow_failure":
+            job["allow_failure"], i = _gl_parse_allow_failure(
+                body, i + 1, key_indent, value)
+            continue
+        i += 1
+    return job
+
+
+def _gl_parse_include(rest, body, parsed):
+    v = rest.strip()
+    if v:
+        if v.startswith("{"):
+            # Flow form: cannot tell local from remote — treat as an
+            # include we cannot read.
+            parsed["has_remote_include"] = True
+            return
+        parsed["includes_local"].append(_unquote(v))
+        return
+    for ln, raw in body:
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        item = s[2:].strip() if s.startswith("- ") else s
+        m = re.match(r"^local\s*:\s*(.+)$", item)
+        if m:
+            parsed["includes_local"].append(
+                _unquote(m.group(1).strip()))
+            continue
+        if re.match(r"^(remote|project|template)\s*:", item):
+            parsed["has_remote_include"] = True
+            continue
+        if "://" in item:
+            parsed["has_remote_include"] = True
+            continue
+        if s.startswith("- ") and item and ":" not in item:
+            # A plain scalar list item is a local path.
+            parsed["includes_local"].append(_unquote(item))
+
+
+def _gitlab_parse(text):
+    """Parse one GitLab CI file into jobs, globals and includes."""
+    parsed = {"jobs": [], "anchors": {}, "global": {}, "default_job": None,
+              "includes_local": [], "has_remote_include": False,
+              "errors": [], "text": text}
+    errors = parsed["errors"]
+    raw_lines = text.splitlines()
+    # Document separators: an optional `spec:` header document may
+    # precede the configuration document. A `---` at column 0 cannot
+    # be block-scalar content, so splitting on it is safe.
+    docs = [[]]
+    for raw in raw_lines:
+        if raw.rstrip() == "---" and not raw.startswith((" ", "\t")):
+            docs.append([])
+        else:
+            docs[-1].append(raw)
+    offset = 0
+    if len(docs) > 1:
+        if len(docs) == 2 and re.search(r"(?m)^spec\s*:", "\n".join(docs[0])):
+            offset = len(docs[0]) + 1
+            raw_lines = docs[1]
+        else:
+            errors.append("multi-document file (only an optional spec: "
+                          "header document is supported)")
+            return parsed
+    # Top-level blocks: an indent-0 key line starts a block; indent-0
+    # dash lines (indentless sequences) belong to the block above.
+    blocks = []           # [key, key_lineno, anchor, rest, body]
+    cur = None
+    for idx, raw in enumerate(raw_lines):
+        lineno = idx + 1 + offset
+        stripped = raw.strip()
+        if stripped and not stripped.startswith("#"):
+            leading = raw[:len(raw) - len(raw.lstrip())]
+            if "\t" in leading:
+                errors.append(
+                    f"line {lineno}: tab indentation (YAML forbids tabs)")
+                continue
+        if _gl_indent(raw) == 0 and stripped \
+                and not stripped.startswith("-"):
+            km = _KEY_RE.match(stripped)
+            if km:
+                rest = km.group(2).strip()
+                anchor = None
+                am = re.match(r"^&([^\s]+)\s*$", rest)
+                if am:
+                    anchor = am.group(1)
+                cur = [km.group(1).strip("\"'"), lineno, anchor, rest, []]
+                blocks.append(cur)
+                continue
+        if cur is not None:
+            cur[4].append((lineno, raw))
+    for key, key_lineno, anchor, rest, body in blocks:
+        if anchor:
+            parsed["anchors"][anchor] = ("job", key) \
+                if key not in _GITLAB_RESERVED else ("other", None)
+        if key in ("before_script", "after_script"):
+            entries, _, anch = _gl_parse_script_value(
+                body, 0, 0, rest, key_lineno, parsed)
+            parsed["global"][key] = entries
+            if anch:
+                parsed["anchors"][anch] = ("entries", entries)
+        elif key == "default":
+            parsed["default_job"] = _gitlab_parse_job("default", body,
+                                                       parsed)
+        elif key == "include":
+            _gl_parse_include(rest, body, parsed)
+        elif key in _GITLAB_RESERVED:
+            continue
+        else:
+            parsed["jobs"].append(_gitlab_parse_job(key, body, parsed))
+    # Merge keys (`<<: *anchor`) naming a job defined in this file:
+    # inherit each script piece the job does not define itself.
+    # Anchors naming non-job nodes (a variables map, say) merge other
+    # things and are ignored; an unknown anchor that no unread include
+    # can explain makes the file unscanned, never silently passed.
+    by_name = {}
+    for job in parsed["jobs"]:
+        by_name.setdefault(job["name"], job)
+    if parsed["default_job"] is not None:
+        by_name.setdefault("default", parsed["default_job"])
+    all_jobs = list(parsed["jobs"])
+    if parsed["default_job"] is not None:
+        all_jobs.append(parsed["default_job"])
+    for _ in range(len(all_jobs) + 1):
+        changed = False
+        for job in all_jobs:
+            for anch in job["merge"]:
+                target = parsed["anchors"].get(anch)
+                if target is None:
+                    if not parsed["has_remote_include"]:
+                        errors.append(
+                            f"job '{job['name']}': merge key names "
+                            f"unknown anchor &{anch}")
+                    continue
+                if target[0] != "job":
+                    continue
+                src = by_name.get(target[1])
+                if src is None or src is job:
+                    continue
+                for k in _GITLAB_SCRIPT_KEYS:
+                    if k not in job["entries"] and k in src["entries"]:
+                        job["entries"][k] = src["entries"][k]
+                        changed = True
+        if not changed:
+            break
+    return parsed
+
+
+def discover_gitlab(root):
+    for name in (".gitlab-ci.yml", ".gitlab-ci.yaml"):
+        path = os.path.join(root, name)
+        if os.path.isfile(path) or os.path.islink(path):
+            return name
+    return None
+
+
+def _scan_gitlab(root, main_rel, checker, result):
+    """Load .gitlab-ci.yml plus its local includes and check every job.
+
+    Files that cannot be read or parsed are listed as unscanned; their
+    jobs are skipped, never guessed. Returns nothing; results land in
+    `result` and `checker` like the GitHub path's."""
+    loaded = []           # parsed dicts, main file first
+    seen = set()
+    queue = [main_rel]
+    while queue and len(seen) < 50:
+        rel = queue.pop(0)
+        norm = os.path.normpath(rel)
+        if norm in seen:
+            continue
+        seen.add(norm)
+        path = os.path.join(root, rel)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            result["unscanned"].append(
+                {"file": rel, "reason": "included file not found"})
+            continue
+        if size > MAX_FILE_BYTES:
+            result["unscanned"].append(
+                {"file": rel, "reason": "file exceeds 1MB cap"})
+            continue
+        text, err = read_capped(path)
+        if text is None:
+            result["unscanned"].append(
+                {"file": rel, "reason": err or "unreadable"})
+            continue
+        if "\x00" in text:
+            result["unscanned"].append(
+                {"file": rel, "reason": "binary content (NUL byte)"})
+            continue
+        if text.strip() == "":
+            result["unscanned"].append({"file": rel, "reason": "empty file"})
+            continue
+        parsed = _gitlab_parse(text)
+        if parsed["errors"]:
+            result["unscanned"].append(
+                {"file": rel, "reason": "; ".join(parsed["errors"][:5])})
+            continue
+        parsed["rel"] = rel
+        loaded.append(parsed)
+        result["workflows"].append(rel)
+        for inc in parsed["includes_local"]:
+            if any(c in inc for c in "*?"):
+                matches = sorted(
+                    os.path.relpath(p, root)
+                    for p in glob.glob(os.path.join(root, inc))
+                    if os.path.isfile(p))
+                if not matches:
+                    result["unscanned"].append(
+                        {"file": inc,
+                         "reason": "included file not found"})
+                queue.extend(matches)
+                continue
+            inc_rel = os.path.normpath(inc)
+            if inc_rel == ".." or inc_rel.startswith(".." + os.sep) \
+                    or os.path.isabs(inc):
+                result["unscanned"].append(
+                    {"file": inc,
+                     "reason": "include path escapes the repository"})
+                continue
+            queue.append(inc_rel)
+    if not loaded or loaded[0]["rel"] != main_rel:
+        return                      # main file already listed unscanned
+    any_remote = any(p["has_remote_include"] for p in loaded)
+    # Winning job per name: register included files first, the main
+    # file last — a redefinition replaces the included job whole.
+    winners = {}
+    for parsed in reversed(loaded):
+        for job in parsed["jobs"]:
+            winners[job["name"]] = (job, parsed["rel"])
+    # Resolve !reference entries in place, in every entry list that
+    # can hold one (job entries, default/global fallbacks, anchored
+    # lists — aliases share the same list objects).
+    resolve_errors = []
+
+    def resolve_list(lst, resolving):
+        lid = id(lst)
+        if lid in resolving:
+            resolve_errors.append("!reference cycle detected")
+            return
+        resolving = resolving | {lid}
+        out = []
+        for e in lst:
+            if isinstance(e, tuple):
+                _, tname, tkey, ln = e
+                tgt = winners.get(tname)
+                if tgt is None or tkey not in tgt[0]["entries"]:
+                    if any_remote:
+                        continue
+                    resolve_errors.append(
+                        f"line {ln}: !reference [{tname}, {tkey}] "
+                        f"cannot be resolved")
+                    continue
+                tlist = tgt[0]["entries"][tkey]
+                resolve_list(tlist, resolving)
+                out.extend(tlist)
+            else:
+                out.append(e)
+        lst[:] = out
+
+    entry_lists = []
+    seen_ids = set()
+
+    def collect(entries_dict):
+        for lst in entries_dict.values():
+            if id(lst) not in seen_ids:
+                seen_ids.add(id(lst))
+                entry_lists.append(lst)
+
+    for parsed in loaded:
+        for job in parsed["jobs"]:
+            collect(job["entries"])
+        if parsed["default_job"] is not None:
+            collect(parsed["default_job"]["entries"])
+        collect(parsed["global"])
+        for kind, target in parsed["anchors"].values():
+            if kind == "entries" and id(target) not in seen_ids:
+                seen_ids.add(id(target))
+                entry_lists.append(target)
+    for lst in entry_lists:
+        resolve_list(lst, set())
+    if resolve_errors:
+        result["unscanned"].append(
+            {"file": main_rel, "reason": "; ".join(resolve_errors[:5])})
+        return
+    # Fallback chain per script key: job, then the merged `default:`
+    # block, then the merged global key (main file wins per key).
+    def fallback(key):
+        for parsed in loaded:
+            dj = parsed["default_job"]
+            if dj is not None and key in dj["entries"]:
+                return dj["entries"][key]
+        for parsed in loaded:
+            if parsed["global"].get(key):
+                return parsed["global"][key]
+        return []
+
+    total_script_entries = 0
+    for parsed in loaded:
+        for job in parsed["jobs"]:
+            if winners.get(job["name"], (None, None))[0] is not job:
+                continue
+            before = job["entries"].get("before_script") \
+                or fallback("before_script")
+            script = job["entries"].get("script", [])
+            after = job["entries"].get("after_script") \
+                or fallback("after_script")
+            total_script_entries += len(script)
+            steps = []
+            main_step = Step()
+            main_step.coe = job["allow_failure"]
+            main_step.runs = list(before) + list(script)
+            if main_step.runs:
+                steps.append(main_step)
+            if after:
+                after_step = Step()
+                after_step.coe = True
+                after_step.runs = list(after)
+                steps.append(after_step)
+            if not steps:
+                continue
+            checker.begin_workflow(steps)
+            for s in steps:
+                checker.check_step(parsed["rel"], s)
+    if total_script_entries == 0:
+        # A pipeline file that mentions `script:` but yielded no job
+        # scripts uses a form we do not support (flow style etc.):
+        # report it as unscanned, never as clean.
+        for parsed in loaded:
+            for raw in parsed["text"].splitlines():
+                if raw.strip().startswith("#"):
+                    continue
+                if re.search(r"(^|[\s\-\{,])script\s*:", raw):
+                    result["unscanned"].append(
+                        {"file": main_rel,
+                         "reason": "contains 'script:' but no job "
+                                   "scripts could be extracted "
+                                   "(unsupported YAML form, e.g. flow "
+                                   "style)"})
+                    return
 
 
 # --------------------------------------------------------------------------
@@ -3396,15 +4079,16 @@ def discover(root):
 def scan(root):
     root = os.path.abspath(root)
     wf_dir, files = discover(root)
+    gitlab_rel = discover_gitlab(root)
     result = {"root": root, "workflows": [], "unscanned": [],
               "findings": [], "checked": 0, "skipped": {},
               "warnings": [], "exit": 0}
-    if wf_dir is None:
+    if wf_dir is None and gitlab_rel is None:
         result["unscanned"].append({
             "file": ".github/workflows", "reason": "no .github/workflows directory"})
         result["exit"] = 2
         return result
-    if not files:
+    if not files and gitlab_rel is None:
         result["unscanned"].append({
             "file": ".github/workflows",
             "reason": "no workflow files (.yml/.yaml) found"})
@@ -3441,6 +4125,8 @@ def scan(root):
         checker.begin_workflow(steps)
         for step in steps:
             checker.check_step(rel, step)
+    if gitlab_rel is not None:
+        _scan_gitlab(root, gitlab_rel, checker, result)
     for entry in checker.fatal_errors:
         if entry not in result["unscanned"]:
             result["unscanned"].append(entry)
@@ -3645,7 +4331,8 @@ def render_sarif(r):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
-        description="Prove every run: command in .github/workflows exists.")
+        description="Prove every run:/script: command in your GitHub "
+                    "workflows and GitLab CI config exists.")
     ap.add_argument("root", nargs="?", default=".",
                     help="repository root (default: current directory)")
     ap.add_argument("--json", action="store_true", help="JSON output")

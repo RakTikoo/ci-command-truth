@@ -4,6 +4,27 @@ Brief, factual entries for the shipped versions, newest first.
 
 ## Unreleased
 
+## v0.4.3 — 2026-12-20
+
+- **GitLab CI support** — a repo's `.gitlab-ci.yml` / `.gitlab-ci.yaml`
+  is now scanned alongside (or instead of) its GitHub workflows, with
+  the same resolvers and the same no-false-positives rules. Job
+  `before_script` / `script` / `after_script` values (strings, block
+  scalars, lists) are extracted with the `default:` block and global
+  fallbacks applied as GitLab applies them; YAML anchors, `<<:` merge
+  keys naming a job, `!reference [job, script]` tags and
+  `include: local:` files (globs included) are resolved.
+  Remote/project/template includes are not read (the tool is offline),
+  so jobs living only there are not checked. `after_script` findings
+  and findings in `allow_failure: true` jobs are warnings, because
+  neither fails a GitLab pipeline; creation tracking resets per job,
+  matching GitLab's isolated job environments. A GitLab file that
+  mentions `script:` but yields no extractable job scripts is
+  reported unscanned (exit 2), never silently passed. Fixtures:
+  `clean-gitlab`, `clean-gitlab-include`, `missing-gitlab-script`;
+  tests 83 → 95, spotcheck still 16/16. Jenkins and other CI systems
+  remain out of scope.
+
 ## v0.4.2 — 2026-12-17
 
 - **PyInstaller build outputs** — creation tracking now understands

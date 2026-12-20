@@ -1,6 +1,6 @@
 ---
 name: ci-command-truth
-description: Check a GitHub repository's Actions workflows for run: commands that do not exist — an npm, pnpm, yarn or bun script missing from package.json, a make, just or task target that is not defined, a script file that is not on disk, or a repo-local python -m module that does not resolve. Use when asked to check, lint or audit GitHub workflows or CI before pushing, when a CI job failed with a missing script, target or file error, or when reviewing changes to .github/workflows files. Not for scanning AI-agent skills (use skillscan), for checking package dependencies in a pull request (use phantomdep-pr-gate), or for running the workflows themselves.
+description: Check a repository's GitHub Actions workflows and GitLab CI config for run:/script: commands that do not exist — an npm, pnpm, yarn or bun script missing from package.json, a make, just or task target that is not defined, a script file that is not on disk, or a repo-local python -m module that does not resolve. Use when asked to check, lint or audit GitHub workflows, GitLab CI or CI before pushing, when a CI job failed with a missing script, target or file error, or when reviewing changes to .github/workflows files or .gitlab-ci.yml. Not for scanning AI-agent skills (use skillscan), for checking package dependencies in a pull request (use phantomdep-pr-gate), or for running the workflows themselves.
 license: MIT
 compatibility: Requires Python 3.9+ and pip. Installing needs network access to GitHub; the tool itself runs fully offline and has no dependencies.
 ---
@@ -10,7 +10,8 @@ compatibility: Requires Python 3.9+ and pip. Installing needs network access to 
 ## What this tool does
 
 CI Command Truth statically checks every `run:` command in a repository's
-`.github/workflows` files against the things those commands name: package.json
+`.github/workflows` files and every `script:` command in its
+`.gitlab-ci.yml` against the things those commands name: package.json
 scripts, Makefile targets, justfile recipes, Taskfile tasks, script files on
 disk, and repo-local `python -m` modules. It reports each reference that does
 not resolve, with the file and line, what was expected, and where it looked.
@@ -68,8 +69,10 @@ exit code. The `--json` report carries the same facts in its `checked`,
 
 ## Limits
 
-- GitHub Actions only. No GitLab CI, Jenkins or other CI systems, and no
-  validation of `uses:` action references.
+- GitHub Actions and GitLab CI only. No Jenkins or other CI systems, and
+  no validation of `uses:` action references. GitLab remote, project and
+  template includes cannot be read offline; jobs that live only there are
+  not checked.
 - No `${{ }}` expression evaluation and no matrix expansion; anything that
   depends on them is skipped with a reason, not checked.
 - Shell handling covers a documented subset (chains, environment-variable

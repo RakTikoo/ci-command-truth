@@ -38,7 +38,7 @@ step `working-directory:`, and runner wrappers (`uv run make test`,
 `poetry run npm run test`), and a Makefile target wrapping pytest with
 a direct repository-local Python script invoked by a workflow.
 
-**Tests: `python3 run_tests.py` — 83 tests, all passing on Python 3.13** (corpus
+**Tests: `python3 run_tests.py` — 95 tests, all passing on Python 3.13** (corpus
 subprocess tests, edge tests, parser/tokeniser unit tests, annotation
 format, fix-pass regression units, and a static-safety test asserting
 the tool source contains no `subprocess`/`eval`/`exec`/`os.system`).

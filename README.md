@@ -1,4 +1,4 @@
-# CI Command Truth — prove every run: command in your GitHub workflows exists
+# CI Command Truth — prove every CI command in your workflows exists
 
 <p align="center"><img src="docs/icon.png" width="120" alt="CI Command Truth icon"></p>
 
@@ -6,7 +6,7 @@
 
 [![Tests](https://github.com/RakTikoo/ci-command-truth/actions/workflows/tests.yml/badge.svg)](https://github.com/RakTikoo/ci-command-truth/actions/workflows/tests.yml)
 
-**Prove every `run:` command in your GitHub workflows actually exists — before CI finds out it doesn't.**
+**Prove every `run:` command in your GitHub workflows — and every `script:` command in your GitLab CI config — actually exists, before CI finds out it doesn't.**
 
 ![CI Command Truth terminal demo](ci-command-truth.gif)
 
@@ -80,6 +80,20 @@ with `path:`) are not flagged when later
 steps use them, and `./node_modules/.bin/*` counts as an installed
 artifact.
 
+**GitLab CI:** when the repo has a `.gitlab-ci.yml` (or
+`.gitlab-ci.yaml`), its jobs are checked with the same resolvers:
+each job's `before_script` + `script` (and `after_script`) —
+strings, block scalars, or lists — with the `default:` block and
+the global `before_script` / `after_script` applied as GitLab
+applies them. YAML anchors, `<<:` merge keys naming a job,
+`!reference [job, script]` tags and `include: local:` files (globs
+included) are resolved; remote, project and template includes
+cannot be read offline, so jobs that live only there are not
+checked. GitLab jobs run in isolated environments, so a file one
+job creates counts only within that job; `after_script` findings
+and findings in `allow_failure: true` jobs are **warnings**, not
+findings, because neither fails a GitLab pipeline.
+
 ## What it deliberately does NOT flag
 
 False positives are the bug this tool refuses to have:
@@ -122,7 +136,7 @@ Or install the wheel straight from this repo's release assets (no package
 registry involved):
 
 ```sh
-pip install https://github.com/RakTikoo/ci-command-truth/releases/download/v0.4.2/ci_command_truth-0.4.2-py3-none-any.whl
+pip install https://github.com/RakTikoo/ci-command-truth/releases/download/v0.4.3/ci_command_truth-0.4.3-py3-none-any.whl
 ```
 
 The same command via pipx or uv:
@@ -209,7 +223,7 @@ class is there if you need step-by-step control.
 
 ```yaml
       - uses: actions/checkout@v4
-      - uses: RakTikoo/ci-command-truth@v0.4.2
+      - uses: RakTikoo/ci-command-truth@v0.4.3
 ```
 
 The Action runs the checker with `--github-annotations` on (its
@@ -243,7 +257,7 @@ promised when the repo is cloned under its real name
 
 - No `uses:` action validation (that's actionlint's job — and it does
   it well)
-- No GitLab CI / Jenkins / other CI systems
+- No Jenkins / other CI systems (GitHub Actions and GitLab CI are covered)
 - No `${{ }}` expression evaluation, no matrix expansion
 - No shell grammar beyond the documented subset (see ANALYSIS.md)
 - No execution of anything, ever: **static parsing only**
@@ -269,6 +283,13 @@ support flow style or multi-document files; a file that mentions
 files, symlink loops, and an empty `.github/workflows/` directory.
 See ANALYSIS.md for the full limitation list.
 
+The GitLab extractor is a second parser of the same kind: it reads
+job `script:` / `before_script:` / `after_script:` values (strings,
+block scalars, lists), anchors, merge keys, `!reference` tags and
+local includes. Flow style and multi-document files (beyond an
+optional `spec:` header document) are reported as unscanned, never
+silently passed.
+
 ## Safety
 
 Static only: the tool never executes a scanned repository's code,
@@ -279,15 +300,18 @@ scripts, or workflow commands (a test asserts the source contains no
 ## Tests
 
 ```console
-$ python3 run_tests.py     # 83 tests, zero dependencies
+$ python3 run_tests.py     # 95 tests, zero dependencies
 $ python3 spotcheck_fp.py  # 16 false-positive headline cases, fresh sandboxes
 ```
 
-Fixture corpus in `fixtures/`: 36 clean repos must produce zero
-findings, 12 repos exactly one planted missing reference each, 8
+Fixture corpus in `fixtures/`: 38 clean repos must produce zero
+findings, 13 repos exactly one planted missing reference each, 8
 edge-case repos (no-run, uses-only, empty, malformed, CRLF, nested
 workflow subdirectory, empty workflows dir, malformed package.json),
-and 1 downgrade repo (warning-severity findings, exit 0). A further
+and 1 downgrade repo (warning-severity findings, exit 0). The clean
+and planted sets include GitLab CI repos: a GitLab-only project, a
+project whose jobs come from a local include with a `!reference`,
+and a planted missing script in `.gitlab-ci.yml`. A further
 3 cargo repos (2 clean, 1 planted-missing) and 4 Go repos (2 clean,
 2 planted-missing) sit alongside them with
 documented expectations in their `EXPECTED.md` files; they join the

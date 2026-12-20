@@ -1,0 +1,7 @@
+.setup:
+  script:
+    - make setup
+
+lint-job:
+  script:
+    - npm run lint

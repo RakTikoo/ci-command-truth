@@ -1,0 +1,7 @@
+include:
+  - local: 'ci/common.yml'
+
+test-job:
+  script:
+    - !reference [.setup, script]
+    - make test

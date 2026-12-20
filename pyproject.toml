@@ -9,12 +9,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ci-command-truth"
-version = "0.4.2"
-description = "Prove every run: command in your GitHub workflows actually exists — npm/pnpm/yarn scripts, make/just/task targets, script files, python -m modules. Single file, stdlib only."
+version = "0.4.3"
+description = "Prove every run:/script: command in your GitHub workflows and GitLab CI config actually exists — npm/pnpm/yarn scripts, make/just/task targets, script files, python -m modules. Single file, stdlib only."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-keywords = ["ci", "github-actions", "workflow", "linter", "makefile", "npm"]
+keywords = ["ci", "github-actions", "gitlab-ci", "workflow", "linter", "makefile", "npm"]
 classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

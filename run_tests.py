@@ -42,7 +42,9 @@ CLEAN = ["clean-npm", "clean-make", "clean-just", "clean-scripts",
          # cargo resolver: the fixture pack that waited for the code
          "clean-cargo-single", "clean-cargo-workspace",
          # pyinstaller build-output creation tracking
-         "clean-pyinstaller"]
+         "clean-pyinstaller",
+         # GitLab CI (.gitlab-ci.yml) support
+         "clean-gitlab", "clean-gitlab-include"]
 MISSING = {  # fixture -> expected finding kind
     "missing-npm-script": "missing-npm-script",
     "missing-make-target": "missing-make-target",
@@ -60,6 +62,8 @@ MISSING = {  # fixture -> expected finding kind
     "missing-cargo-bin": "missing-cargo-bin",
     # pyinstaller built a different name than the one later run
     "missing-pyinstaller-output": "missing-script-file",
+    # GitLab CI: planted missing npm script in .gitlab-ci.yml
+    "missing-gitlab-script": "missing-npm-script",
 }
 
 
@@ -1083,6 +1087,142 @@ class ActionManifestTests(unittest.TestCase):
             self.assertFalse(
                 value.endswith(":"),
                 f"action.yml:{lineno}: plain scalar ends in ':'")
+
+
+class GitLabTests(unittest.TestCase):
+    """GitLab CI support: .gitlab-ci.yml extraction feeding the same
+    resolvers. Temp-dir repos keep these independent of the fixture
+    corpus."""
+
+    def _scan(self, files):
+        import tempfile
+        d = tempfile.mkdtemp()
+        for rel, content in files.items():
+            path = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True) \
+                if os.path.dirname(path) else None
+            with open(path, "w") as fh:
+                fh.write(content)
+        return cct.scan(d)
+
+    PKG = '{"scripts": {"test": "x", "build": "y"}}'
+
+    def test_gitlab_only_repo_scans_clean(self):
+        code, r = run_tool("clean-gitlab")
+        self.assertEqual(code, 0, r)
+        self.assertEqual(r["workflows"], [".gitlab-ci.yml"])
+        self.assertGreater(r["checked"], 0)
+
+    def test_allow_failure_and_after_script_are_warnings(self):
+        r = self._scan({
+            "package.json": self.PKG,
+            ".gitlab-ci.yml":
+                "flaky:\n  allow_failure: true\n  script: npm run nosuch\n"
+                "job:\n  script: npm run test\n"
+                "  after_script: npm run alsomissing\n"})
+        self.assertEqual(r["exit"], 0, r)
+        self.assertEqual(len(r["findings"]), 2)
+        self.assertTrue(all(f["severity"] == "warning"
+                            for f in r["findings"]))
+
+    def test_anchors_merge_key_and_script_alias(self):
+        r = self._scan({
+            "package.json": self.PKG,
+            ".gitlab-ci.yml":
+                ".vars: &vars\n  FOO: bar\n"
+                ".base: &base\n  script: &mainscript\n    - npm run test\n"
+                "job-a:\n  <<: *base\n"
+                "job-b:\n  variables:\n    <<: *vars\n"
+                "  script: *mainscript\n"})
+        self.assertEqual(r["exit"], 0, r)
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["checked"], 3)
+
+    def test_reference_across_local_include(self):
+        code, r = run_tool("clean-gitlab-include")
+        self.assertEqual(code, 0, r)
+        self.assertEqual(r["findings"], [])
+        self.assertIn("ci/common.yml", r["workflows"])
+
+    def test_unresolvable_reference_is_unscanned(self):
+        r = self._scan({
+            ".gitlab-ci.yml":
+                "job-x:\n  script:\n    - !reference [.nope, script]\n"})
+        self.assertEqual(r["exit"], 2)
+        self.assertTrue(any("!reference" in u["reason"]
+                            for u in r["unscanned"]), r["unscanned"])
+
+    def test_reference_into_remote_include_is_dropped_not_flagged(self):
+        r = self._scan({
+            ".gitlab-ci.yml":
+                "include:\n  - remote: 'https://example.com/ci.yml'\n"
+                "job-x:\n  script:\n"
+                "    - !reference [.remote-job, script]\n"
+                "    - echo hello\n"})
+        self.assertEqual(r["exit"], 0, r)
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["unscanned"], [])
+
+    def test_flow_style_gitlab_is_unscanned(self):
+        r = self._scan({
+            ".gitlab-ci.yml": "job-x: {script: [npm run test]}\n"})
+        self.assertEqual(r["exit"], 2)
+        self.assertEqual(len(r["unscanned"]), 1)
+
+    def test_missing_local_include_is_unscanned(self):
+        r = self._scan({
+            ".gitlab-ci.yml":
+                "include:\n  - local: 'nope.yml'\n"
+                "job-a:\n  script: echo a\n"})
+        self.assertEqual(r["exit"], 2)
+        self.assertTrue(any("not found" in u["reason"]
+                            for u in r["unscanned"]), r["unscanned"])
+
+    def test_yml_preferred_over_yaml(self):
+        r = self._scan({
+            "package.json": self.PKG,
+            ".gitlab-ci.yml": "job-a:\n  script: npm run test\n",
+            ".gitlab-ci.yaml": "job-b:\n  script: npm run wouldfail\n"})
+        self.assertEqual(r["exit"], 0, r)
+        self.assertEqual(r["workflows"], [".gitlab-ci.yml"])
+
+    def test_github_and_gitlab_both_scanned(self):
+        r = self._scan({
+            "package.json": self.PKG,
+            ".github/workflows/ci.yml":
+                "name: t\non: push\njobs:\n  t:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: npm run test\n",
+            ".gitlab-ci.yml": "job-g:\n  script: npm run test\n"})
+        self.assertEqual(r["exit"], 0, r)
+        self.assertEqual(r["checked"], 2)
+        self.assertEqual(len(r["workflows"]), 2)
+
+    def test_creation_does_not_leak_across_jobs(self):
+        # GitLab jobs run in isolated environments: a file job-a
+        # creates must not count as existing for job-b.
+        r = self._scan({
+            ".gitlab-ci.yml":
+                "job-a:\n  script:\n    - echo \"data\" > gen.sh\n"
+                "    - ./gen.sh\n"
+                "job-b:\n  script:\n    - ./gen.sh\n"})
+        self.assertEqual(r["exit"], 1, r)
+        self.assertEqual(len(r["findings"]), 1)
+        self.assertEqual(r["findings"][0]["kind"], "missing-script-file")
+        self.assertEqual(r["findings"][0]["line"], 7)
+
+    def test_job_before_script_overrides_global(self):
+        r = self._scan({
+            "package.json": self.PKG,
+            ".gitlab-ci.yml":
+                "before_script:\n  - npm run test\n"
+                "job-a:\n  before_script:\n    - echo own\n"
+                "  script:\n    - echo a\n"
+                "job-b:\n  script:\n    - echo b\n"})
+        self.assertEqual(r["exit"], 0, r)
+        # npm run test is checked exactly once — in job-b, the only
+        # job that inherits the global before_script.
+        self.assertEqual(r["checked"], 1)
 
 
 if __name__ == "__main__":
