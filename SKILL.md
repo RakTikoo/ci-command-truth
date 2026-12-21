@@ -20,8 +20,10 @@ It never executes anything from the scanned repository.
 ## Install
 
 ```bash
-pip install git+https://github.com/RakTikoo/ci-command-truth
+pip install ci-command-truth
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/ci-command-truth`
 
 This provides the `ci-command-truth` command (one file, standard library only).
 

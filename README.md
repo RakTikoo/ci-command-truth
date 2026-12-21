@@ -17,7 +17,7 @@ target, or `./scripts/release.sh` when that file was renamed fails only
 checks those references statically, in milliseconds, with zero
 dependencies.
 
-**Install in one step:** `pip install git+https://github.com/RakTikoo/ci-command-truth`,
+**Install in one step:** `pip install ci-command-truth`,
 then run `ci-command-truth .` in the repo to check. Full options are
 under [Get it](#get-it).
 
@@ -128,9 +128,11 @@ False positives are the bug this tool refuses to have:
 One file, Python standard library only. Install it as a command:
 
 ```bash
-pip install git+https://github.com/RakTikoo/ci-command-truth
+pip install ci-command-truth
 ci-command-truth .          # scans the current repo
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/ci-command-truth`
 
 Or install the wheel straight from this repo's release assets (no package
 registry involved):
