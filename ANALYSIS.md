@@ -612,3 +612,23 @@ segment skipped as `external-tool` and `checked` = 0. As with the
 cargo pack, they are not registered in `run_tests.py`; registration
 belongs to the change that adds a Go resolver. The registered corpus
 is unchanged.
+
+## Tox fixture pack — corpus first, no resolver yet
+
+Two fixture repos were added under `fixtures/` for the tox rung of the
+expansion ladder, with **no tool code changes**:
+
+- `clean-tox-env` — `tox.ini` defines the `lint` and `tests`
+  environments; the workflow installs tox and runs `tox -e lint` and
+  `tox -e tests`. Expected with a tox resolver: 0 findings, exit 0.
+- `missing-tox-env` — `tox.ini` defines only `lint`, but the workflow
+  also runs `tox -e tests`. Expected with a tox resolver: exactly 1
+  finding, exit 1, at that line. This is the future resolver's
+  acceptance test.
+
+Both document their expectation in an `EXPECTED.md`. Verified today:
+the tool reports 0 findings / exit 0 on each, with all three segments
+skipped as `external-tool` (`pip install tox` and the two `tox -e`
+invocations) and `checked` = 0. As with the cargo and Go packs, they
+are not registered in `run_tests.py`; registration belongs to the
+change that adds a tox resolver. The registered corpus is unchanged.

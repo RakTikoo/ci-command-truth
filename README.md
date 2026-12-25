@@ -314,8 +314,9 @@ and 1 downgrade repo (warning-severity findings, exit 0). The clean
 and planted sets include GitLab CI repos: a GitLab-only project, a
 project whose jobs come from a local include with a `!reference`,
 and a planted missing script in `.gitlab-ci.yml`. A further
-3 cargo repos (2 clean, 1 planted-missing) and 4 Go repos (2 clean,
-2 planted-missing) sit alongside them with
+3 cargo repos (2 clean, 1 planted-missing), 4 Go repos (2 clean,
+2 planted-missing), and 2 tox repos (1 clean, 1 planted-missing) sit
+alongside them with
 documented expectations in their `EXPECTED.md` files; they join the
 registered corpus when a resolver for their tool lands, since cargo and Go
 segments are currently skipped as external tools. See
