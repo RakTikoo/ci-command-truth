@@ -5,6 +5,7 @@ Run:  python3 run_tests.py
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -1223,6 +1224,86 @@ class GitLabTests(unittest.TestCase):
         # npm run test is checked exactly once — in job-b, the only
         # job that inherits the global before_script.
         self.assertEqual(r["checked"], 1)
+
+
+class ProblemMatcherTests(unittest.TestCase):
+    """The VS Code problem matcher must parse and match the text output."""
+
+    def _matcher(self):
+        path = os.path.join(HERE, "problem-matcher.json")
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        matchers = doc["problemMatcher"]
+        self.assertEqual(len(matchers), 1)
+        return matchers[0]
+
+    def test_problem_matcher_defines_ci_command_truth(self):
+        matcher = self._matcher()
+        self.assertEqual(matcher["owner"], "ciCommandTruth")
+        pattern = matcher["pattern"]
+        self.assertEqual(pattern["file"], 1)
+        self.assertEqual(pattern["line"], 2)
+        self.assertEqual(pattern["message"], 4)
+        re.compile(pattern["regexp"])
+
+    def test_pattern_captures_real_finding_line(self):
+        matcher = self._matcher()
+        pattern = matcher["pattern"]
+        regex = re.compile(pattern["regexp"])
+        proc = subprocess.run(
+            [sys.executable, TOOL,
+             os.path.join(FIXTURES, "missing-npm-script")],
+            capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        lines = [line for line in proc.stdout.splitlines()
+                 if "`npm run nosuchscript`" in line]
+        self.assertEqual(len(lines), 1, proc.stdout)
+        match = regex.match(lines[0])
+        self.assertIsNotNone(match, lines[0])
+        groups = match.groups()
+        self.assertEqual(groups[pattern["file"] - 1],
+                         os.path.join(".github", "workflows", "ci.yml"))
+        self.assertEqual(groups[pattern["line"] - 1], "8")
+        self.assertEqual(
+            groups[pattern["message"] - 1],
+            "missing-npm-script: expected script 'nosuchscript' "
+            "(looked in: package.json)")
+
+    def test_pattern_matches_posix_and_warning_lines(self):
+        matcher = self._matcher()
+        regex = re.compile(matcher["pattern"]["regexp"])
+        line = ("  .github/workflows/ci.yml:8: `npm run nosuchscript` — "
+                "missing-npm-script: expected script 'nosuchscript' "
+                "(looked in: package.json)")
+        match = regex.match(line)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), ".github/workflows/ci.yml")
+        self.assertEqual(match.group(2), "8")
+        self.assertEqual(
+            match.group(4),
+            "missing-npm-script: expected script 'nosuchscript' "
+            "(looked in: package.json)")
+        self.assertIsNone(match.group(5))
+        warning = ("  .gitlab-ci.yml:7: `npm run nosuchscript` — "
+                   "missing-npm-script: expected script 'nosuchscript' "
+                   "(looked in: package.json) [warning]")
+        wmatch = regex.match(warning)
+        self.assertIsNotNone(wmatch, warning)
+        self.assertEqual(wmatch.group(1), ".gitlab-ci.yml")
+        self.assertEqual(wmatch.group(2), "7")
+        self.assertEqual(wmatch.group(4), match.group(4))
+        self.assertEqual(wmatch.group(5), "warning")
+
+    def test_non_finding_lines_do_not_match(self):
+        matcher = self._matcher()
+        regex = re.compile(matcher["pattern"]["regexp"])
+        for line in [
+                "CI Command Truth — root: .",
+                "Workflows scanned: 1",
+                "  scanned: .github/workflows/ci.yml",
+                "Findings: 1",
+                "FAIL — missing commands/targets/files found."]:
+            self.assertIsNone(regex.match(line), line)
 
 
 if __name__ == "__main__":

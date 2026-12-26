@@ -4,6 +4,11 @@ Brief, factual entries for the shipped versions, newest first.
 
 ## Unreleased
 
+- **VS Code problem matcher** — `problem-matcher.json` defines a
+  `$ciCommandTruth` problem matcher for the checker's text output, and
+  the README documents a `.vscode/tasks.json` task that runs the
+  checker with it. No checker behaviour changes; tests 95 → 99.
+
 ## v0.4.3 — 2026-12-20
 
 - **GitLab CI support** — a repo's `.gitlab-ci.yml` / `.gitlab-ci.yaml`
