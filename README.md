@@ -246,6 +246,33 @@ variant are in `examples/example-workflow.yml`.
 The hook runs the checker over the repo whenever a workflow file is
 being committed, so a phantom command is caught before the push.
 
+## Use in VS Code (problem matcher)
+
+`problem-matcher.json` at the repo root defines a `$ciCommandTruth`
+problem matcher for the checker's text output, so findings from a task
+run show up in the Problems view and jump to the workflow file and
+line. Register the matcher in your workspace's `.vscode/tasks.json`
+and run the checker as a task:
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "CI Command Truth",
+      "type": "shell",
+      "command": "ci-command-truth .",
+      "problemMatcher": ["$ciCommandTruth"]
+    }
+  ]
+}
+```
+
+VS Code resolves `$ciCommandTruth` from the matcher definition in
+`problem-matcher.json` (contributed through an extension's
+`contributes.problemMatchers`, or copied as the task's inline
+`problemMatcher` object).
+
 ## Use with an AI agent
 
 This repo ships a [SKILL.md](SKILL.md) written to the Agent Skills open
@@ -302,7 +329,7 @@ scripts, or workflow commands (a test asserts the source contains no
 ## Tests
 
 ```console
-$ python3 run_tests.py     # 95 tests, zero dependencies
+$ python3 run_tests.py     # 99 tests, zero dependencies
 $ python3 spotcheck_fp.py  # 16 false-positive headline cases, fresh sandboxes
 ```
 

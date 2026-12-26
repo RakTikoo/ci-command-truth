@@ -1,0 +1,16 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "ciCommandTruth",
+      "source": "ci-command-truth",
+      "fileLocation": ["relative", "${workspaceFolder}"],
+      "pattern": {
+        "regexp": "^\\s*(.+?):(\\d+):\\s+`(.+?)`\\s+—\\s+(.+?)(?:\\s+\\[(warning)\\])?$",
+        "file": 1,
+        "line": 2,
+        "severity": 5,
+        "message": 4
+      }
+    }
+  ]
+}

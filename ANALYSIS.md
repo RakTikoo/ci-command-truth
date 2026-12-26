@@ -186,8 +186,10 @@ workspace selectors, Makefile `include` following, justfile
   action, and it is published: consumers pin
   `uses: RakTikoo/ci-command-truth@v0.2` (there is no `v1` tag — the
   first tagged release is `v0.2`).
-- **Next:** a pre-commit hook entry and a `problemMatcher` JSON for
-  editor integration are trivial additions on the same output format.
+- **Editor integration:** `problem-matcher.json` defines a
+  `$ciCommandTruth` problem matcher for VS Code tasks on the same
+  output format; the pre-commit hook entry lives in
+  `.pre-commit-hooks.yaml`.
 - **Not planned:** a hosted service. The tool's value is that it is
   zero-dependency, offline, and deterministic.
 
