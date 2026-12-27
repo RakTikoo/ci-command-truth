@@ -156,11 +156,24 @@ the published checks list, not a source audit or a differential run.)
   (accepted limitation).
 - `npx X` / `bunx X` are not resolved (they may legitimately fetch a
   package that is not in the repo at all).
+- **Go package resolution is package-path only:** `go build`,
+  `go test`, `go vet`, `go run` and `go generate` resolve repo-local
+  package arguments (`./...`, `./dir/...`, `./dir` and `.` — a package
+  directory must contain at least one `.go` file; `...` patterns skip
+  `vendor/`, `testdata/` and dot-directories) and `.go` source-file
+  operands. `go install`, remote/import-path operands (not starting
+  with `./`, `../` or `.`), paths outside the scanned root, and other
+  subcommands (`env`, `mod`, `list`, ...) are skipped, never flagged.
+  Build flags that take a value are recognised; an unrecognised
+  value-taking flag could be read as a package argument (accepted
+  limitation).
 
 ## Expansion ladder
 
 1. More ecosystems behind the same interface: `cargo` (workspace bins),
-   `go run ./cmd/...`, `task` (Taskfile — **done, released in v0.3.0**: v3
+   `go` (packages/files — **done**: `go build`/`test`/`vet`/`run`/
+   `generate` resolve repo-local package paths; see the limitations
+   list), `task` (Taskfile — **done, released in v0.3.0**: v3
    `tasks:` resolution with `includes:` namespaces, aliases and
    wildcards; see the limitations list), `tox`/`nox` environments,
    `composer run`, `bundle exec rake` targets, Rakefile.
@@ -608,12 +621,14 @@ shapes, with **no tool code changes**:
 - `missing-go-generate-dir` � `go generate ./internal/ghostschema`,
   a directory that does not exist.
 
-Each documents its expectation in an `EXPECTED.md`. Verified today:
-the tool reports 0 findings / exit 0 on all four, with every `go`
-segment skipped as `external-tool` and `checked` = 0. As with the
-cargo pack, they are not registered in `run_tests.py`; registration
-belongs to the change that adds a Go resolver. The registered corpus
-is unchanged.
+Each documents its expectation in an `EXPECTED.md`. The Go resolver
+now resolves `go build` / `test` / `vet` / `run` / `generate`
+package and file operands: all four fixtures are registered in
+`run_tests.py` (2 in `CLEAN`, 2 in `MISSING` with kind
+`missing-go-package`) and produce the expected results (0 findings /
+exit 0 with `checked` > 0 on the clean pair; exactly 1 finding /
+exit 1 on the missing pair). The registered corpus grows to 40
+clean / 15 planted-missing / 8 edge / 1 special.
 
 ## Tox fixture pack — corpus first, no resolver yet
 
@@ -631,6 +646,6 @@ expansion ladder, with **no tool code changes**:
 Both document their expectation in an `EXPECTED.md`. Verified today:
 the tool reports 0 findings / exit 0 on each, with all three segments
 skipped as `external-tool` (`pip install tox` and the two `tox -e`
-invocations) and `checked` = 0. As with the cargo and Go packs, they
-are not registered in `run_tests.py`; registration belongs to the
-change that adds a tox resolver. The registered corpus is unchanged.
+invocations) and `checked` = 0. They are not registered in
+`run_tests.py`; registration belongs to the change that adds a tox
+resolver.

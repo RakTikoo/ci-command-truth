@@ -42,6 +42,8 @@ CLEAN = ["clean-npm", "clean-make", "clean-just", "clean-scripts",
          "clean-taskfile",
          # cargo resolver: the fixture pack that waited for the code
          "clean-cargo-single", "clean-cargo-workspace",
+         # go resolver: the fixture pack that waited for the code
+         "clean-go-single", "clean-go-pinned-tools",
          # pyinstaller build-output creation tracking
          "clean-pyinstaller",
          # GitLab CI (.gitlab-ci.yml) support
@@ -61,6 +63,9 @@ MISSING = {  # fixture -> expected finding kind
     "missing-taskfile": "missing-taskfile",
     # cargo resolver: planted missing binary target
     "missing-cargo-bin": "missing-cargo-bin",
+    # go resolver: planted missing package and missing generate directory
+    "missing-go-run-package": "missing-go-package",
+    "missing-go-generate-dir": "missing-go-package",
     # pyinstaller built a different name than the one later run
     "missing-pyinstaller-output": "missing-script-file",
     # GitLab CI: planted missing npm script in .gitlab-ci.yml
@@ -1032,6 +1037,116 @@ class CargoTests(unittest.TestCase):
         r = cct.scan(self._repo(files))
         self.assertEqual(r["findings"], [])
         self.assertEqual(r["exit"], 0)
+
+
+class GoTests(unittest.TestCase):
+    """Go package resolution: go build / test / vet / run / generate."""
+
+    HDR = ("name: t\non: push\njobs:\n  t:\n"
+           "    runs-on: ubuntu-latest\n    steps:\n")
+
+    def _repo(self, files):
+        import tempfile
+        d = tempfile.mkdtemp(prefix="cct-go-")
+        for rel, content in files.items():
+            p = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as fh:
+                fh.write(content)
+        return d
+
+    SINGLE = {
+        "go.mod": "module example.com/app\n\ngo 1.22\n",
+        "app.go": "package app\n",
+        "cmd/tool/main.go": "package main\n",
+        "internal/schema/schema.go": "package schema\n",
+    }
+
+    def _repo_with(self, run_lines):
+        files = dict(self.SINGLE)
+        files[".github/workflows/ci.yml"] = self.HDR + "".join(
+            "      - run: %s\n" % line for line in run_lines)
+        return self._repo(files)
+
+    def test_repo_local_packages_and_patterns_resolve(self):
+        r = cct.scan(self._repo_with([
+            "go build ./...",
+            "go build -o bin/tool ./cmd/tool",
+            "go test -race -count=1 ./...",
+            "go vet ./...",
+            "go run ./cmd/tool --verbose",
+            "go generate ./internal/schema",
+            "go run app.go",
+        ]))
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["exit"], 0)
+        self.assertEqual(r["checked"], 7)
+
+    def test_missing_run_package_is_one_finding(self):
+        r = cct.scan(self._repo_with(["go run ./cmd/ghosttool"]))
+        self.assertEqual(r["exit"], 1)
+        self.assertEqual(len(r["findings"]), 1)
+        f = r["findings"][0]
+        self.assertEqual(f["kind"], "missing-go-package")
+        self.assertIn("ghosttool", f["expected"])
+        self.assertEqual(f["line"], 7)
+
+    def test_missing_generate_dir_is_one_finding(self):
+        r = cct.scan(self._repo_with([
+            "go build ./...",
+            "go generate ./internal/ghostschema",
+        ]))
+        self.assertEqual(r["exit"], 1)
+        self.assertEqual(len(r["findings"]), 1)
+        self.assertEqual(r["findings"][0]["kind"], "missing-go-package")
+        self.assertEqual(r["findings"][0]["line"], 8)
+
+    def test_missing_package_suggests_a_sibling_package(self):
+        r = cct.scan(self._repo_with(["go run ./cmd/tol"]))
+        self.assertEqual(r["exit"], 1)
+        self.assertEqual(r["findings"][0]["suggestion"], "tool")
+
+    def test_remote_forms_and_install_are_skipped(self):
+        r = cct.scan(self._repo_with([
+            "go install honnef.co/go/tools/cmd/staticcheck@v0.5.1",
+            "go install ./cmd/tool",
+            "go test example.com/other/pkg",
+            "go run example.com/other/cmd/x",
+            "go list ./...",
+            "go env GOMODCACHE",
+        ]))
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["exit"], 0)
+        self.assertEqual(r["checked"], 0)
+        self.assertGreater(r["skipped"].get("external-tool", 0), 0)
+
+    def test_missing_go_file_operand_is_one_finding(self):
+        r = cct.scan(self._repo_with(["go run app.go missing.go"]))
+        self.assertEqual(r["exit"], 1)
+        self.assertEqual(len(r["findings"]), 1)
+        self.assertEqual(r["findings"][0]["kind"], "missing-go-file")
+        self.assertIn("missing.go", r["findings"][0]["expected"])
+
+    def test_variable_and_outside_root_operands_are_skipped(self):
+        r = cct.scan(self._repo_with([
+            "go run ./cmd/$TOOL",
+            "go run ../elsewhere",
+        ]))
+        self.assertEqual(r["findings"], [])
+        self.assertEqual(r["exit"], 0)
+        self.assertEqual(r["checked"], 0)
+        self.assertGreater(sum(r["skipped"].values()), 0)
+
+    def test_no_operands_needs_a_module(self):
+        with_mod = cct.scan(self._repo_with(["go build", "go test"]))
+        self.assertEqual(with_mod["findings"], [])
+        self.assertEqual(with_mod["checked"], 2)
+        no_mod = cct.scan(self._repo({
+            ".github/workflows/ci.yml":
+                self.HDR + "      - run: go build\n"}))
+        self.assertEqual(no_mod["findings"], [])
+        self.assertEqual(no_mod["checked"], 0)
+        self.assertGreater(sum(no_mod["skipped"].values()), 0)
 
 
 class ActionManifestTests(unittest.TestCase):

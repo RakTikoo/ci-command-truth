@@ -64,6 +64,7 @@ push, a runner, and a log dive.
 | `./scripts/x.sh`, `bash x.sh`, `sh ./x.sh`, `python x.py`, `python3 ./x.py`, `node x.js` | the file existing on disk (per-interpreter flag tables: `bash -e` is a mode flag, only `-c` is inline code; `python -W ignore -m pkg` finds the module) |
 | `python -m pkg.mod` | the full dotted path, **when the top-level package is repo-local** (`pkg/`, `pkg.py`, or under `src/`): every submodule part must resolve (`pkg/mod.py`, `pkg/mod/` regular or namespace package — namespace portions merged across the root and `src/` trees, PEP 420 style — or a compiled module with a genuine platform extension suffix), and a package used as the final target must contain `__main__.py`. Conservative otherwise: repo-local existence is checked first (a local regular package even shadows a stdlib name); stdlib modules (`http.server`, `unittest`, …) and known installed tools (`build`, `pytest`, `coverage`, …) are assumed installed; if the workflow itself installs Python packages (`pip install`, `poetry install`, …), unknown modules are skipped as *assumed installed*; a package whose `__init__.py` really defines/imports `__getattr__` or uses `sys.modules` can invent submodules at runtime, so its submodules are skipped as `dynamic-module` |
 | `pip install -r req.txt` / `-c constraints.txt` | the file existing on disk |
+| `go build ./...`, `go test -race ./...`, `go vet ./...`, `go run ./cmd/tool`, `go generate ./dir` | repo-local Go package directories (`./...` and `./dir/...` patterns, or a `./dir` / `.` package directory that contains at least one `.go` file) and `.go` source-file operands; `go install` and remote/import-path operands are skipped, never flagged |
 
 It also unwraps runner prefixes (`uv run make lint`, `poetry run …`,
 `bundle exec …`), follows a leading `cd dir` inside a run block
@@ -329,24 +330,22 @@ scripts, or workflow commands (a test asserts the source contains no
 ## Tests
 
 ```console
-$ python3 run_tests.py     # 99 tests, zero dependencies
+$ python3 run_tests.py     # 107 tests, zero dependencies
 $ python3 spotcheck_fp.py  # 16 false-positive headline cases, fresh sandboxes
 ```
 
-Fixture corpus in `fixtures/`: 38 clean repos must produce zero
-findings, 13 repos exactly one planted missing reference each, 8
+Fixture corpus in `fixtures/`: 40 clean repos must produce zero
+findings, 15 repos exactly one planted missing reference each, 8
 edge-case repos (no-run, uses-only, empty, malformed, CRLF, nested
 workflow subdirectory, empty workflows dir, malformed package.json),
 and 1 downgrade repo (warning-severity findings, exit 0). The clean
 and planted sets include GitLab CI repos: a GitLab-only project, a
 project whose jobs come from a local include with a `!reference`,
 and a planted missing script in `.gitlab-ci.yml`. A further
-3 cargo repos (2 clean, 1 planted-missing), 4 Go repos (2 clean,
-2 planted-missing), and 2 tox repos (1 clean, 1 planted-missing) sit
-alongside them with
-documented expectations in their `EXPECTED.md` files; they join the
-registered corpus when a resolver for their tool lands, since cargo and Go
-segments are currently skipped as external tools. See
+2 tox repos (1 clean, 1 planted-missing) sit
+alongside them with documented expectations in their `EXPECTED.md`
+files; they join the registered corpus when a tox resolver lands,
+since tox segments are currently skipped as external tools. See
 ANALYSIS.md for the score, including the v0.2 section.
 
 Python

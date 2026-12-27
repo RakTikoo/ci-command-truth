@@ -3330,7 +3330,7 @@ class Checker:
             return
         if any("$" in t for t in toks[:2]) and head in (
                 "npm", "pnpm", "yarn", "bun", "make", "just", "task",
-                "cargo",
+                "cargo", "go",
                 "python", "python3", "bash", "sh", "node", "pip", "pip3"):
             self.skip("variable-argument")
             return
@@ -3354,6 +3354,10 @@ class Checker:
         # cargo (Rust)
         if head == "cargo":
             self._check_cargo(wf, line, seg, base, toks)
+            return
+        # go (Go)
+        if head == "go":
+            self._check_go(wf, line, seg, base, toks)
             return
         # pip file arguments (also `python -m pip ...`)
         if head in ("pip", "pip3") or (head in PY_NAMES and toks[1:3] == ["-m", "pip"]):
@@ -3675,6 +3679,187 @@ class Checker:
             return
         for target in targets:          # `task lint test` runs both
             self.check_task(wf, line, seg, base, target, taskfile)
+
+    # Subcommands whose arguments can name repo-local Go packages or
+    # files. `go install` names packages too, but those are usually
+    # remote modules (often pinned with @version), and every other
+    # subcommand (env, mod, list, get, ...) has no repo-local target:
+    # all of those are skipped, never guessed at.
+    _GO_LOCAL_SUBS = {"build", "test", "vet", "run", "generate"}
+    _GO_VALUE_FLAGS = {"-o", "-p", "-tags", "-ldflags", "-gcflags",
+                       "-asmflags", "-gccgoflags", "-mod", "-modfile",
+                       "-overlay", "-toolexec", "-run", "-bench",
+                       "-benchtime", "-count", "-coverprofile",
+                       "-covermode", "-coverpkg", "-cpu", "-exec",
+                       "-memprofile", "-memprofilerate", "-mutexprofile",
+                       "-mutexprofilefraction", "-outputdir", "-parallel",
+                       "-skip", "-timeout", "-trace", "-blockprofile",
+                       "-blockprofilerate", "-compiler", "-buildmode",
+                       "-buildvcs", "-pkgdir", "-pgo", "-compat", "-vet"}
+
+    def _check_go(self, wf, line, seg, base, toks):
+        sub = None
+        i = 1
+        # Global options come before the subcommand (`go -C dir ...`).
+        while i < len(toks):
+            t = toks[i]
+            if t == "-C" and i + 1 < len(toks):
+                val = toks[i + 1]
+                if "$" in val:
+                    self.skip("variable-argument"); return
+                base = os.path.normpath(os.path.join(base, val))
+                i += 2
+                continue
+            if t.startswith("-"):
+                if t in ("--help", "-h", "--version", "-version"):
+                    self.skip("external-tool"); return
+                i += 1
+                continue
+            sub = t
+            i += 1
+            break
+        if sub is None or sub not in self._GO_LOCAL_SUBS:
+            self.skip("external-tool")
+            return
+        operands = []
+        while i < len(toks):
+            t = toks[i]
+            if t == "--":
+                operands.extend(toks[i + 1:])
+                break
+            if t.startswith("-") and t != "-":
+                name = t.split("=", 1)[0]
+                if "=" not in t and name in self._GO_VALUE_FLAGS \
+                        and i + 1 < len(toks):
+                    i += 2
+                    continue
+                i += 1
+                continue
+            operands.append(t)
+            i += 1
+        if sub == "run" and operands:
+            if operands[0].endswith(".go"):
+                # File-list form (`go run main.go util.go`): every
+                # leading .go operand is a source file; the rest are
+                # the program's own arguments.
+                files = []
+                for op in operands:
+                    if op.endswith(".go"):
+                        files.append(op)
+                    else:
+                        break
+                operands = files
+            else:
+                # `go run ./cmd/tool arg1 arg2`: only the first
+                # operand names the package being run.
+                operands = operands[:1]
+        if not self._within_root(base):
+            self.skip("outside-repo-root")
+            return
+        if not operands:
+            # `go build` / `go test` with no package arguments work
+            # on the package in the current directory, which requires
+            # a module: check that one is present, else skip.
+            if self._go_module_at(base):
+                self.checked += 1
+            else:
+                self.skip("external-tool")
+            return
+        local = []
+        remote_seen = False
+        for op in operands:
+            if "$" in op or op.startswith("`"):
+                self.skip("variable-argument"); return
+            norm = op.replace("\\", "/")
+            if norm in (".", "..") or norm.startswith("./") \
+                    or norm.startswith("../") \
+                    or (norm.endswith(".go") and "..." not in norm):
+                if "..." in norm and not norm.endswith("..."):
+                    self.skip("go-pattern-unknown"); return
+                local.append(norm)
+            else:
+                remote_seen = True
+        if not local:
+            self.skip("external-tool")
+            return
+        plans = []
+        for norm in local:
+            wildcard = norm.endswith("...")
+            pat = norm[:-3].rstrip("/") if wildcard else norm
+            if pat in ("", "."):
+                pat = "."
+            cand = os.path.normpath(os.path.join(base, pat))
+            if not self._within_root(cand):
+                self.skip("outside-repo-root"); return
+            plans.append((norm, cand, wildcard))
+        self.checked += 1
+        for norm, cand, wildcard in plans:
+            if self._is_created(cand):
+                continue
+            if norm.endswith(".go") and not wildcard:
+                if not os.path.isfile(cand):
+                    self.finding(wf, line, seg, "missing-go-file",
+                                 f"Go file '{norm}'", [cand])
+                continue
+            if wildcard:
+                ok = os.path.isdir(cand) and self._go_package_below(cand)
+            else:
+                ok = os.path.isdir(cand) and self._go_package_in(cand)
+            if ok:
+                continue
+            suggestion = None
+            if not wildcard:
+                suggestion = _suggest(
+                    os.path.basename(cand),
+                    self._go_sibling_packages(os.path.dirname(cand)))
+            self.finding(wf, line, seg, "missing-go-package",
+                         f"Go package '{norm}'", [cand],
+                         suggestion=suggestion)
+
+    def _go_module_at(self, base):
+        """True when base or a parent inside the scanned tree has go.mod."""
+        here = os.path.normpath(base)
+        while self._within_root(here):
+            if os.path.isfile(os.path.join(here, "go.mod")):
+                return True
+            parent = os.path.dirname(here)
+            if parent == here:
+                break
+            here = parent
+        return False
+
+    @staticmethod
+    def _go_package_in(dirpath):
+        try:
+            entries = os.listdir(dirpath)
+        except OSError:
+            return False
+        return any(e.endswith(".go") and os.path.isfile(
+            os.path.join(dirpath, e)) for e in entries)
+
+    @classmethod
+    def _go_package_below(cls, dirpath):
+        for root, dirs, _files in os.walk(dirpath):
+            dirs[:] = [d for d in dirs if not d.startswith(".")
+                       and d not in ("testdata", "vendor", "node_modules")]
+            if cls._go_package_in(root):
+                return True
+        return False
+
+    @classmethod
+    def _go_sibling_packages(cls, dirpath):
+        try:
+            entries = os.listdir(dirpath)
+        except OSError:
+            return set()
+        out = set()
+        for e in entries:
+            if e.startswith("."):
+                continue
+            full = os.path.join(dirpath, e)
+            if os.path.isdir(full) and cls._go_package_in(full):
+                out.add(e)
+        return out
 
     # Subcommands that operate on the local project and can name
     # repo-local targets. Every other cargo subcommand either names
@@ -4232,6 +4417,8 @@ _SARIF_KIND_TEXT = {
     "missing-cargo-example": "cargo example target referenced by a workflow does not exist",
     "missing-cargo-test": "cargo test target referenced by a workflow does not exist",
     "missing-cargo-bench": "cargo bench target referenced by a workflow does not exist",
+    "missing-go-package": "Go package referenced by a workflow does not exist",
+    "missing-go-file": "Go file referenced by a workflow does not exist",
     "missing-file": "file referenced by a workflow does not exist",
     "missing-script-file": "script file referenced by a workflow does not exist",
     "missing-requirements-file": "requirements file referenced by a workflow does not exist",
