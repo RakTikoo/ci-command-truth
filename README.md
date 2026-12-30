@@ -342,8 +342,9 @@ and planted sets include GitLab CI repos: a GitLab-only project, a
 project whose jobs come from a local include with a `!reference`,
 and a planted missing script in `.gitlab-ci.yml`. A further
 3 cargo repos (2 clean, 1 planted-missing), 4 Go repos (2 clean,
-2 planted-missing), 2 tox repos (1 clean, 1 planted-missing), and
-2 rake repos (1 clean, 1 planted-missing) sit
+2 planted-missing), 2 tox repos (1 clean, 1 planted-missing),
+2 rake repos (1 clean, 1 planted-missing), and 2 composer repos
+(1 clean, 1 planted-missing) sit
 alongside them with
 documented expectations in their `EXPECTED.md` files; they join the
 registered corpus when a resolver for their tool lands, since cargo and Go
