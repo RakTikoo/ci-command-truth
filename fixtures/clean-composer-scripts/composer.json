@@ -1,0 +1,6 @@
+{
+  "scripts": {
+    "lint": "@php -r \"echo 'lint';\"",
+    "test": "@php -r \"echo 'test';\""
+  }
+}
