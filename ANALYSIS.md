@@ -120,7 +120,10 @@ the published checks list, not a source audit or a differential run.)
   and `>` (folded, joined) block values, plain multi-line scalars,
   anchors/tags (stripped), per-job `defaults:`. No flow style and no
   multi-document files — a file mentioning `run:` that yields no
-  steps is listed as unscanned, not passed.
+  steps is listed as unscanned, not passed. The unregistered
+  `clean-flow-style` and `missing-flow-style` fixtures exercise this
+  limit. Only the script name differs. With flow extraction, line 9
+  should resolve `lint` in the first and flag `tests` in the second.
 - **`python -m` is conservative by design:** *(v0.2: submodules of a
   repo-local top-level package ARE now checked — see the v0.2 section
   below.)* Non-local modules are only checked at the top level, only

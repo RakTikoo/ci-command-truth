@@ -350,6 +350,11 @@ their `EXPECTED.md` files; they join the registered corpus when a resolver
 for their tool lands, since cargo and Go segments are currently skipped as
 external tools. See ANALYSIS.md for the score, including the v0.2 section.
 
+Two more fixtures, `clean-flow-style` and `missing-flow-style`, use
+YAML flow mappings for their run steps. Both currently exit 2 with
+an unscanned workflow. Their `EXPECTED.md` files describe how the
+results should differ once the extractor supports this syntax.
+
 Python
 tooling fixtures cover a Makefile target wrapping pytest, a
 repository-local script invoked from CI, and a missing script path.

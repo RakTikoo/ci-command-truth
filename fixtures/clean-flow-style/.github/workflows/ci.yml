@@ -1,0 +1,9 @@
+name: test
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env: {CI: "true"}
+    steps:
+      - uses: actions/checkout@v4
+      - {name: Check, run: "npm run lint"}
