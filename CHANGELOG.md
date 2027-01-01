@@ -4,6 +4,13 @@ Brief, factual entries for the shipped versions, newest first.
 
 ## Unreleased
 
+- **Go resolver** — `go build`, `go test`, `go vet`, `go run` and
+  `go generate` now resolve repo-local package paths and `.go` file
+  operands; `go install` and remote/import-path forms stay skipped,
+  never flagged. The four Go fixtures are registered in the corpus
+  (`clean-go-single`, `clean-go-pinned-tools`,
+  `missing-go-run-package`, `missing-go-generate-dir` with kind
+  `missing-go-package`); tests 99 → 107.
 - **VS Code problem matcher** — `problem-matcher.json` defines a
   `$ciCommandTruth` problem matcher for the checker's text output, and
   the README documents a `.vscode/tasks.json` task that runs the
