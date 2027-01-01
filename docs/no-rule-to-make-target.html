@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="icon.png">
+<title>make: *** No rule to make target — CI Command Truth by RakTikoo</title>
+<meta name="description" content="A GitHub workflow that runs make with a target the Makefile does not define fails minutes into the job with 'No rule to make target'. How to spot the mismatch by hand, and the static check that finds it before a runner does.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>make: *** No rule to make target</h1>
+
+<p>The workflow starts, the runner checks out the code, and some
+minutes into the job it stops:</p>
+
+<pre><code>make: *** No rule to make target 'nosuchtarget'.  Stop.</code></pre>
+
+<p>The workflow asked <code>make</code> for a target the Makefile
+does not define. Nothing in the push, the pull request, or the
+workflow file itself was checked against the Makefile — the first
+thing to compare the two was the runner, at runner prices, in
+runner time. This page is that failure in detail, with
+<a href="https://github.com/RakTikoo/ci-command-truth">CI Command
+Truth by RakTikoo</a> as the static check that makes the same
+comparison before anything runs.</p>
+
+<h2>Why it happens</h2>
+
+<p>The two names live in different files with different owners. A
+target is renamed in the Makefile during a cleanup, or a workflow
+step is written from memory — <code>make tests</code> where the
+Makefile defines <code>test</code> — and neither file is wrong on
+its own. They are only wrong together, and <code>make</code> is
+the first reader who ever holds both. Renames are the usual
+trigger: the Makefile is the file people edit, and the workflow is
+the file they forget.</p>
+
+<h2>How to spot it</h2>
+
+<p>List every <code>run: make …</code> line in the workflow files
+under <code>.github/workflows/</code>, and every target name in
+the Makefile (the names at the start of a line, before the colon).
+Any name in the first list that is not in the second is this
+failure, waiting for a runner. A bare <code>make</code> with no
+target runs the Makefile's default target and is not this
+problem.</p>
+
+<h2>The check</h2>
+
+<p>The repository ships this exact case as a fixture: the workflow
+runs <code>make test</code> and <code>make nosuchtarget</code>;
+the Makefile defines <code>test</code> and <code>build</code>. A
+real run on that fixture reports:</p>
+
+<pre><code>$ ci-command-truth .
+Workflows scanned: 1
+  scanned: .github/workflows/ci.yml
+Segments checked: 2
+Segments skipped: 0
+Findings: 1
+  .github/workflows/ci.yml:8: `make nosuchtarget` — missing-make-target: expected make target 'nosuchtarget' (looked in: Makefile)
+FAIL — missing commands/targets/files found.
+$ echo $?
+1</code></pre>
+
+<p>The finding gives the workflow file and line, the command as
+written, what was expected, and where it was looked for. The same
+check covers the other names a workflow borrows from other files —
+npm scripts, Cargo and Go packages, tox environments, Python
+modules, script files — each reported the same way, and each
+segment the checker cannot judge is counted as skipped, with its
+reason, never silently passed. The general procedure is on the
+<a href="check-github-workflow-commands-exist.html">how to check
+that your GitHub workflow commands exist</a> page. Install it
+with:</p>
+
+<pre><code>pip install ci-command-truth</code></pre>
+
+<h2>Honest limits</h2>
+
+<p>The checker validates <code>run:</code> commands, not
+<code>uses:</code> actions (that is actionlint's job); it
+evaluates no <code>${{ }}</code> expressions and expands no
+matrices. One limit is specific to Make: targets built by
+<code>$(eval ...)</code> or from variable-built names are not
+evaluated, so an eval-built target the workflow calls is reported
+missing even though <code>make</code> would find it — the
+repository's <code>missing-make-eval-target</code> fixture records
+that behaviour as it stands today. The full limits list is on the
+<a href="index.html">index page</a>; the test numbers are on the
+<a href="numbers.html">measured results</a> page.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/ci-command-truth">CI Command Truth by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
