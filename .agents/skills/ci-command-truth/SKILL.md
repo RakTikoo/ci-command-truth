@@ -13,8 +13,10 @@ CI Command Truth statically checks every `run:` command in a repository's
 `.github/workflows` files and every `script:` command in its
 `.gitlab-ci.yml` against the things those commands name: package.json
 scripts, Makefile targets, justfile recipes, Taskfile tasks, script files on
-disk, and repo-local `python -m` modules. It reports each reference that does
-not resolve, with the file and line, what was expected, and where it looked.
+disk, repo-local `python -m` modules, and repo-local Go package directories
+named by `go build`, `go test`, `go vet`, `go run` or `go generate`. It
+reports each reference that does not resolve, with the file and line, what was
+expected, and where it looked.
 It never executes anything from the scanned repository.
 
 ## Install
