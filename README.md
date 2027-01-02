@@ -21,6 +21,8 @@ dependencies.
 then run `ci-command-truth .` in the repo to check. Full options are
 under [Get it](#get-it).
 
+**Web page:** https://raktikoo.github.io/tools/ci-command-truth/
+
 **First contribution?** Start with a [good first issue](https://github.com/RakTikoo/ci-command-truth/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
 ## Demo
