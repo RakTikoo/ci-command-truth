@@ -4427,6 +4427,8 @@ def render_html(r):
         + "<h2>Repository checked</h2><pre>" + esc(artefact) + "</pre>"
         "<p>ci-command-truth is free and open source (MIT): "
         "https://github.com/RakTikoo/ci-command-truth</p>"
+        "<p><small>Checked by <a href=\"https://raktikoo.github.io/tools/"
+        "ci-command-truth/\">ci-command-truth</a></small></p>"
         "</body></html>\n"
     )
 
