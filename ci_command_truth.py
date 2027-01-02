@@ -4362,6 +4362,75 @@ def render_text(r):
     return "\n".join(out)
 
 
+_REPORT_CSS = (
+    "body{font:15px/1.55 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;"
+    "max-width:820px;margin:24px auto;padding:0 16px;color:#1c2733}"
+    "table{border-collapse:collapse;width:100%}"
+    "td,th{border:1px solid #d4dde4;padding:6px 8px;text-align:left;vertical-align:top}"
+    "pre{background:#f6f8fa;border:1px solid #d4dde4;border-radius:8px;padding:12px;overflow:auto;font-size:12px}"
+    ".valid{color:#1d7a3a}.invalid{color:#b3261e}.cant_check{color:#9a6a00}"
+    ".tag{display:inline-block;font-size:12px;font-weight:700;border-radius:4px;"
+    "padding:1px 6px;color:#fff}"
+    ".tag.error{background:#b3261e}.tag.warning{background:#9a6a00}"
+    ".tag.info{background:#1f4e79}"
+)
+
+
+def render_html(r):
+    """One self-contained shareable HTML report page for a scan result.
+
+    Same family as blueprintcheck's report: verdict, findings in plain
+    words, the artefact checked, and the date plus tool/version. The
+    page is shaped to save, attach, or link from a PR or issue.
+    """
+    import html as _html
+    from datetime import datetime, timezone
+    esc = lambda v: _html.escape(str(v), quote=True)  # noqa: E731
+    when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if r["unscanned"]:
+        label, cls = "CAN'T CHECK", "cant_check"
+    elif any(f.get("severity", "error") == "error" for f in r["findings"]):
+        label, cls = "FAIL", "invalid"
+    else:
+        label, cls = "PASS", "valid"
+    rows = ""
+    for f in r["findings"]:
+        level = "warning" if f.get("severity") == "warning" else "error"
+        rows += ("<tr><td><span class=\"tag " + level + "\">" + level
+                 + "</span></td><td>" + esc(f["kind"]) + "</td><td>"
+                 + esc(f"{f['file']}:{f['line']}: `{f['segment']}` — {f['message']}")
+                 + "</td></tr>")
+    for u in r["unscanned"]:
+        rows += ("<tr><td><span class=\"tag warning\">warning</span></td>"
+                 "<td>unscanned-workflow</td><td>"
+                 + esc(f"{u['file']} — {u['reason']}") + "</td></tr>")
+    findings_html = (
+        "<table><tr><th>Level</th><th>Rule</th><th>Finding</th></tr>" + rows
+        + "</table>" if rows else "<p>No findings.</p>")
+    artefact = ("root: " + r["root"] + "\nworkflows scanned:\n"
+                + ("\n".join(r["workflows"]) or "(none)"))
+    return (
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<title>ci-command-truth report — " + label + "</title>"
+        "<style>" + _REPORT_CSS + "</style></head><body>"
+        "<h1>ci-command-truth report</h1>"
+        "<p><strong>Verdict: <span class=\"" + cls + "\">" + label
+        + "</span></strong></p>"
+        "<p>Scanned " + str(len(r["workflows"])) + " workflow file(s), checked "
+        + str(r["checked"]) + " command segment(s): "
+        + str(len(r["findings"])) + " finding(s), "
+        + str(len(r["unscanned"])) + " unscanned file(s).</p>"
+        "<p>Produced " + esc(when) + " by ci-command-truth " + esc(VERSION)
+        + ". This file is self-contained: the verdict, the findings, and "
+        "the repository that was checked.</p>"
+        "<h2>Findings</h2>" + findings_html
+        + "<h2>Repository checked</h2><pre>" + esc(artefact) + "</pre>"
+        "<p>ci-command-truth is free and open source (MIT): "
+        "https://github.com/RakTikoo/ci-command-truth</p>"
+        "</body></html>\n"
+    )
+
+
 def _escape_annotation_data(text):
     return (str(text).replace("%", "%25").replace("\r", "%0D")
             .replace("\n", "%0A"))
@@ -4527,6 +4596,10 @@ def main(argv=None):
                     help="SARIF 2.1.0 output (mutually exclusive with --json)")
     ap.add_argument("--github-annotations", action="store_true",
                     help="also emit ::error/::warning workflow commands")
+    ap.add_argument("--report-html", metavar="PATH",
+                    help="also write one self-contained shareable HTML "
+                         "report page to PATH (for attaching or linking "
+                         "from a PR or issue)")
     args = ap.parse_args(argv)
     if args.json and args.sarif:
         ap.error("--json and --sarif are mutually exclusive output modes")
@@ -4560,6 +4633,15 @@ def main(argv=None):
     if args.github_annotations:
         for line in render_annotations(r):
             print(line)
+    if args.report_html:
+        try:
+            with open(args.report_html, "w", encoding="utf-8") as fh:
+                fh.write(render_html(r))
+        except OSError as exc:
+            print(f"error: could not write HTML report: {exc}",
+                  file=sys.stderr)
+            return 2
+        print(f"HTML report: {args.report_html}")
     return r["exit"]
 
 

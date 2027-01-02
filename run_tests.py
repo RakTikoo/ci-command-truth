@@ -1421,5 +1421,41 @@ class ProblemMatcherTests(unittest.TestCase):
             self.assertIsNone(regex.match(line), line)
 
 
+class HtmlReportTests(unittest.TestCase):
+    def test_report_html_written_from_fixture(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "report.html")
+            proc = subprocess.run(
+                [sys.executable, TOOL,
+                 os.path.join(FIXTURES, "missing-make-target"),
+                 "--report-html", out],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            with open(out, encoding="utf-8") as fh:
+                page = fh.read()
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("ci-command-truth report", page)
+        self.assertIn("FAIL", page)
+        self.assertIn("missing-make-target", page)
+        self.assertIn("nosuchtarget", page)
+        self.assertNotIn("<script", page)
+
+    def test_report_html_clean_fixture_passes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "report.html")
+            proc = subprocess.run(
+                [sys.executable, TOOL,
+                 os.path.join(FIXTURES, "clean-make"),
+                 "--report-html", out],
+                capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0)
+            with open(out, encoding="utf-8") as fh:
+                page = fh.read()
+        self.assertIn("PASS", page)
+        self.assertIn("No findings.", page)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
